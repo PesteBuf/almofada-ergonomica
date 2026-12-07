@@ -1,0 +1,11 @@
+{
+  "autodeskProduct": "Fusion",
+  "type": "addin",
+  "id": "5d1f3a7e-8c2b-4b7e-9a41-almofada0001",
+  "author": "Tomas",
+  "description": { "": "Gera almofada ergonomica a partir de jobs do Streamlit" },
+  "version": "1.0.0",
+  "runOnStartup": true,
+  "supportedOS": "windows|mac",
+  "editEnabled": true
+}

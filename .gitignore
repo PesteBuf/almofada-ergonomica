@@ -1,0 +1,17 @@
+# Resultados gerados (ficheiros STEP chegam a >100 MB, o limite do GitHub)
+outputs/
+jobs/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Configuração local (caminhos do teu PC)
+.env
+.streamlit/secrets.toml
+
+# Sistema
+.DS_Store
+Thumbs.db

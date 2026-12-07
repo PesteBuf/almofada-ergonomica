@@ -1,0 +1,191 @@
+import json, sys, time, uuid
+from pathlib import Path
+import streamlit as st
+import matplotlib.pyplot as plt
+
+BASE = Path(__file__).resolve().parent.parent
+if str(BASE) not in sys.path:
+    sys.path.insert(0, str(BASE))
+import geometria as geo   # mesma geometria que o add-in do Fusion usa
+
+try:                       # 3D interativo se o plotly estiver instalado
+    import plotly.graph_objects as go
+except ImportError:
+    go = None
+
+JOBS, OUTS = BASE / "jobs", BASE / "outputs"
+JOBS.mkdir(exist_ok=True); OUTS.mkdir(exist_ok=True)
+TIMEOUT_FILA = 900         # s à espera na fila antes de desistir
+FINAIS = ("done", "error", "cancelled")
+D0 = geo.DEFAULTS
+
+
+def ler_status(job_id):
+    try:
+        return json.loads((JOBS / f"{job_id}.status.json").read_text(encoding="utf-8"))
+    except Exception:
+        return None
+
+
+def escrever_status(job_id, **dados):
+    caminho = JOBS / f"{job_id}.status.json"
+    tmp = caminho.with_name(caminho.name + ".tmp")
+    tmp.write_text(json.dumps(dict(dados, t=time.time()), ensure_ascii=False), encoding="utf-8")
+    tmp.replace(caminho)   # escrita atómica, como no add-in
+
+
+# ------------------------------------------------------------------
+# Interface: parâmetros
+# ------------------------------------------------------------------
+st.set_page_config(page_title="Almofada ergonómica", layout="wide")
+st.title("Almofada ergonómica personalizável")
+
+preset = st.sidebar.selectbox("Ponto de partida", list(geo.PRESETS))
+base = geo.PRESETS[preset]
+k = preset  # muda as keys quando muda o preset -> sliders repõem valores
+
+st.sidebar.header("Medidas (mm)")
+P = {
+    "comprimento":     st.sidebar.slider("Comprimento (ombros)", 400, 700, base["comprimento"], 5, key=k+"a"),
+    "profundidade":    st.sidebar.slider("Profundidade (cabeça→pescoço)", 220, 400, base["profundidade"], 5, key=k+"b"),
+    "altura_cabeca":   st.sidebar.slider("Altura cavidade da cabeça", 40, 130, base["altura_cabeca"], 1, key=k+"c"),
+    "altura_cervical": st.sidebar.slider("Altura rolo cervical", 60, 160, base["altura_cervical"], 1, key=k+"d"),
+    "altura_aba":      st.sidebar.slider("Altura da aba (lado da cabeça)", 50, 140, base["altura_aba"], 1, key=k+"e"),
+    "largura_cabeca":  st.sidebar.slider("Largura do buraco (orelha a orelha)", 120, 260, base["largura_cabeca"], 5, key=k+"f"),
+    "onda_nuca":       st.sidebar.slider("Ombro da nuca", 0, 30, base.get("onda_nuca", D0["onda_nuca"]), 1, key=k+"h"),
+}
+with st.sidebar.expander("Avançado"):
+    P["raio_filete"]      = st.slider("Raio de arredondamento", 0, 25, D0["raio_filete"])
+    P["espessura_tecido"] = st.slider("Espessura da capa", 1, 5, D0["espessura_tecido"])
+    P["celula"]           = st.slider("Célula do lattice (maior = mais rápido)", 20, 60, D0["celula"])
+    P["raio_barra"]       = st.slider("Raio das barras", 0.8, 3.0, D0["raio_barra"], 0.1)
+    P["flare_lateral"]    = st.slider("Transição meio → side sleep (largura)", 20, 120, D0["flare_lateral"], 5)
+    P["raio_nariz"]       = st.slider("Arredondamento da frente das extensões", 10, 80, D0["raio_nariz"], 1)
+    P["ombro_recuo"]      = st.slider("Espaço do ombro: recuo da base", 20, 160, D0["ombro_recuo"], 5)
+    P["raio_fundo"]       = st.slider("Arredondado do fim (profundidade da curva)", 0, 120, D0["raio_fundo"], 1)
+    P["abaulado_fundo"]   = st.slider("Abaulado do fim (centro mais saliente)", 0, 60, D0["abaulado_fundo"], 1)
+
+erros = geo.validar(P)
+barras = geo.estimar_barras(P)
+
+# ------------------------------------------------------------------
+# Pré-visualização (calculada com a MESMA geometria do CAD)
+# ------------------------------------------------------------------
+col1, col2 = st.columns([3, 2])
+with col1:
+    tab3d, tabperfil = st.tabs(["3D", "Perfil (cabeça → pescoço)"])
+    secs = geo.superficie(P, n=31)
+    X = [[p[2] for p in s] for s in secs]   # comprimento
+    Y = [[p[0] for p in s] for s in secs]   # profundidade
+    Z = [[p[1] for p in s] for s in secs]   # altura
+    with tab3d:
+        if go is not None:
+            fig3 = go.Figure(go.Surface(x=X, y=Y, z=Z, colorscale="teal", showscale=False,
+                                        contours_z=dict(show=True, usecolormap=True, project_z=False)))
+            fig3.update_layout(scene=dict(aspectmode="data", xaxis_title="comprimento (mm)",
+                                          yaxis_title="profundidade (mm)", zaxis_title="altura (mm)"),
+                               margin=dict(l=0, r=0, t=0, b=0), height=480)
+            st.plotly_chart(fig3, use_container_width=True)
+        else:
+            import numpy as np
+            azim = st.slider("Rodar vista", -180, 180, -60, 5)
+            fig = plt.figure(figsize=(8, 5))
+            ax = fig.add_subplot(projection="3d")
+            ax.plot_surface(np.array(X), np.array(Y), np.array(Z), cmap="viridis",
+                            rstride=1, cstride=1, linewidth=0, antialiased=True)
+            ax.view_init(elev=28, azim=azim)
+            ax.set_box_aspect((np.ptp(X), np.ptp(Y), np.ptp(Z)))
+            ax.set_xlabel("comprimento"); ax.set_ylabel("profundidade"); ax.set_zlabel("altura")
+            st.pyplot(fig); plt.close(fig)
+            st.caption("Para 3D interativo (rodar com o rato): `pip install plotly`")
+        st.caption("Forma exterior aproximada: os filetes, a capa e o lattice só aparecem no CAD.")
+    with tabperfil:
+        topo, piso = geo.perfis(P)
+        fig, ax = plt.subplots(figsize=(8, 5))
+        ax.plot(*zip(*topo), marker="o", label="aba (lado)")
+        ax.plot(*zip(*piso), "--", marker="o", label="meio")
+        ax.fill_between(*zip(*topo), 0, alpha=.15)
+        ax.set_aspect("equal"); ax.set_xlabel("mm"); ax.set_ylabel("mm"); ax.legend()
+        st.pyplot(fig); plt.close(fig)
+with col2:
+    st.subheader("Resumo")
+    st.json(P)
+    st.caption(f"Lattice estimado: ~{barras} barras (máx. {geo.LIMITE_BARRAS})")
+
+for e in erros:
+    st.error(e)
+
+# ------------------------------------------------------------------
+# Pedido ao Fusion. O job fica em st.session_state, por isso mexer nos
+# sliders durante a espera já não faz perder o pedido.
+# ------------------------------------------------------------------
+job = st.session_state.get("job")
+resultado = st.session_state.get("resultado")
+a_espera = job is not None and resultado is None
+
+if st.button("Gerar CAD", type="primary", disabled=bool(erros) or a_espera):
+    job_id = time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:4]
+    (JOBS / f"{job_id}.job.json").write_text(json.dumps(P), encoding="utf-8")
+    escrever_status(job_id, state="queued")
+    st.session_state["job"] = {"id": job_id, "t0": time.time()}
+    st.session_state["resultado"] = None
+    st.rerun()
+
+
+def _terminar(s):
+    st.session_state["resultado"] = s
+    st.rerun()
+
+
+def acompanhar():
+    job = st.session_state["job"]
+    s = ler_status(job["id"]) or {"state": "queued"}
+    estado = s.get("state")
+    espera = int(time.time() - job["t0"])
+
+    if estado == "queued" and espera > TIMEOUT_FILA:
+        # marca como cancelado para o Fusion não o processar mais tarde
+        s = {"state": "cancelled",
+             "mensagem": "Ninguém pegou no pedido. O Fusion está aberto com o add-in ativo?"}
+        escrever_status(job["id"], **s)
+    if s.get("state") in FINAIS:
+        _terminar(s)
+        return
+
+    if estado == "running":
+        st.info(f"O Fusion está a gerar a almofada… ({espera} s)")
+    else:
+        st.warning(f"Na fila há {espera} s. O Fusion está aberto com o add-in ativo?")
+    if st.button("Deixar de esperar"):
+        if ler_status(job["id"]) and ler_status(job["id"]).get("state") == "queued":
+            escrever_status(job["id"], state="cancelled", mensagem="Cancelado pelo utilizador.")
+        _terminar({"state": "cancelled", "mensagem": "Cancelado pelo utilizador."})
+
+
+_fragment = getattr(st, "fragment", None) or getattr(st, "experimental_fragment", None)
+
+if a_espera:
+    st.caption(f"Pedido {job['id']}")
+    if _fragment is not None:
+        _fragment(run_every=2)(acompanhar)()   # só esta parte atualiza de 2 em 2 s
+    else:                                     # Streamlit antigo
+        acompanhar()
+        time.sleep(2)
+        st.rerun()
+
+if resultado:
+    estado = resultado.get("state")
+    if estado == "done":
+        st.success(f"Pronto! Pedido {job['id']} ({resultado.get('barras', '?')} barras no lattice)")
+        for aviso in resultado.get("avisos", []):
+            st.warning(aviso)
+        for nome, mime in (("almofada.step", "application/step"), ("almofada.f3d", "application/octet-stream")):
+            f = OUTS / job["id"] / nome
+            if f.exists():
+                st.download_button(f"Descarregar {nome}", f.read_bytes(),
+                                   file_name=f"almofada_{job['id']}_{nome}", mime=mime)
+    elif estado == "error":
+        st.error("Erro no Fusion:")
+        st.code(resultado.get("mensagem", "Sem detalhes disponíveis."))
+    else:
+        st.warning(resultado.get("mensagem", "Pedido cancelado."))
