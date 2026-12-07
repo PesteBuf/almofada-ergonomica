@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Nuca · Almofada ergonómica personalizada</title>
-<meta name="claude:search" content="Página de apresentação em português para uma almofada cervical personalizada impressa em 3D. Abre com a pergunta sobre dores no pescoço, mostra o problema das almofadas de série, um modelo 3D interativo que se corta para revelar o núcleo em lattice laranja e um configurador com seis medidas. Estilo landing page de produto, tons creme com acento laranja.">
-<meta name="description" content="Almofada cervical personalizada: capa macia sobre um núcleo em lattice impresso em 3D, gerada a partir das tuas medidas.">
+<meta name="claude:search" content="Página de apresentação em português para uma almofada cervical personalizada impressa em 3D. Abre com a pergunta sobre dores no pescoço, mostra o problema das almofadas de série, um modelo 3D interativo que se corta para revelar o núcleo em gyroid laranja e um configurador com seis medidas. Estilo landing page de produto, tons creme com acento laranja.">
+<meta name="description" content="Almofada cervical personalizada: capa macia sobre um núcleo em gyroid impresso em 3D, gerada a partir das tuas medidas.">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/instrument-serif@5/index.css">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/instrument-serif@5/400-italic.css">
 <style>
@@ -260,12 +260,12 @@
   <section id="dentro" data-stage="dentro">
     <div class="wrap"><div class="col">
       <h2 class="reveal" style="--d:50ms">Um núcleo que <em>respira</em>.</h2>
-      <p class="lead reveal" style="--d:90ms">Por baixo do tecido há uma treliça de barras finas. Deixa passar o ar e cede onde a cabeça pesa, sem perder a forma no rolo cervical.</p>
+      <p class="lead reveal" style="--d:90ms">Por baixo do tecido há um gyroid: uma única superfície curva, contínua e aberta. Deixa passar o ar, imprime sem suportes e tem paredes mais finas onde a cabeça pousa e mais grossas no rolo cervical.</p>
       <div class="cutbar reveal" style="--d:120ms"><span>Corte</span><div class="track"><div class="fill" id="cutFill"></div></div><span id="cutPct">0%</span></div>
       <div class="stats reveal" style="--d:150ms">
-        <div class="stat"><b>30 mm</b><span>célula do lattice</span></div>
-        <div class="stat"><b>1,6 mm</b><span>raio de cada barra</span></div>
-        <div class="stat"><b id="barCount">—</b><span>barras no núcleo</span></div>
+        <div class="stat"><b>55 mm</b><span>célula do gyroid</span></div>
+        <div class="stat"><b>2–3,4 mm</b><span>parede, de macio a firme</span></div>
+        <div class="stat"><b>≈ 85%</b><span>do núcleo é ar</span></div>
       </div>
     </div></div>
   </section>
@@ -283,7 +283,7 @@
           <a class="btn small accent" id="cad" href="http://localhost:8501" target="_blank" rel="noopener">Continuar no configurador</a>
         </div>
       </div>
-      <p class="note reveal" style="--d:160ms">A pré-visualização usa a mesma geometria do add-in do Fusion 360 (<code>geometria.py</code>), por isso o que vês aqui é o que vai para o CAD.</p>
+      <p class="note reveal" style="--d:160ms">A pré-visualização usa a mesma geometria do add-in do Fusion 360 (<code>geometria.py</code>), por isso o que vês aqui é o que vai para o CAD. O núcleo é mostrado com paredes mais grossas do que as reais, para se ver bem.</p>
     </div></div>
   </section>
 
@@ -325,7 +325,7 @@
       <div class="steps">
         <div class="step reveal" style="--d:80ms"><h3>Medes</h3><p>Com duas fotografias e um marcador impresso, ou à mão: altura da cabeça, rolo cervical e aba lateral.</p></div>
         <div class="step reveal" style="--d:130ms"><h3>Ajustas</h3><p>No configurador vês a almofada mudar em tempo real, e as medidas são validadas antes de gerar.</p></div>
-        <div class="step reveal" style="--d:170ms"><h3>Geramos</h3><p>O add-in do Fusion 360 constrói o sólido e o lattice e exporta STEP e F3D prontos a imprimir.</p></div>
+        <div class="step reveal" style="--d:170ms"><h3>Geramos</h3><p>O add-in do Fusion 360 constrói a forma e a capa, e o núcleo gyroid sai em STL, já dividido em peças prontas a imprimir.</p></div>
       </div>
       <div class="ctas reveal" style="--d:200ms;margin-top:26px"><a class="btn accent" href="http://localhost:8501" target="_blank" rel="noopener">Criar a minha almofada</a></div>
     </div></div>
@@ -337,6 +337,7 @@
 <script type="module">
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
 
 /* =====================================================================
    Geometria — tradução direta de geometria.py (mesma forma do CAD)
@@ -353,7 +354,6 @@ const PRESETS = {
   'Pescoço curto': { comprimento: 580, profundidade: 340, altura_cabeca: 55, altura_cervical: 75,  altura_aba: 105, largura_cabeca: 170 },
   'Pescoço longo': { comprimento: 620, profundidade: 380, altura_cabeca: 65, altura_cervical: 110, altura_aba: 130, largura_cabeca: 190 },
 };
-const LIMITE_BARRAS = 1500, MARGEM_BARRAS = 0.97;
 
 const S = t => { t = Math.min(1, Math.max(0, t)); return t * t * (3 - 2 * t); };
 function centro(f, P) {
@@ -401,23 +401,13 @@ function secao(z, P) {
 }
 const completar = P => Object.assign({}, DEFAULTS, P);
 const posicoesZ = (P, n) => { const L = P.comprimento; n = Math.max(9, n || P.n_seccoes); return Array.from({ length: n }, (_, i) => -L / 2 + L * i / (n - 1)); };
-function nPassos(len, s) { let n = 0, x = s / 2; while (x < len) { n++; x += s; } return n; }
-function estimarBarras(P) {
-  let mnx = Infinity, mxx = -Infinity, mny = Infinity, mxy = -Infinity;
-  for (const z of posicoesZ(P)) for (const [x, y] of secao(z, P)) { mnx = Math.min(mnx, x); mxx = Math.max(mxx, x); mny = Math.min(mny, y); mxy = Math.max(mxy, y); }
-  const e = P.espessura_tecido, s = P.celula;
-  const nx = nPassos(mxx - mnx - 2 * e, s), ny = nPassos(mxy - mny - 2 * e, s), nz = nPassos(P.comprimento - 2 * e, s);
-  return ny * nz + nx * ny + nx * nz;
-}
 function validar(P) {
   const erros = [];
   if (P.altura_cervical < P.altura_cabeca + 25) erros.push('O rolo cervical deve ser pelo menos 25 mm mais alto que o fundo do buraco.');
   if (P.altura_aba < P.altura_cervical + 10) erros.push('A aba lateral deve ser mais alta que o rolo cervical.');
   if ((P.comprimento - P.largura_cabeca) / 2 < 90) erros.push('Buraco demasiado largo: ficam menos de 90 mm de parede de cada lado.');
   if (P.onda_nuca > P.altura_cervical - P.altura_cabeca - 5) erros.push('O ombro da nuca é demasiado alto para a diferença cabeça–rolo.');
-  const barras = estimarBarras(P);
-  if (barras > LIMITE_BARRAS * MARGEM_BARRAS) erros.push(`O lattice teria ~${barras} barras (máx. ${LIMITE_BARRAS}).`);
-  return { erros, barras };
+  return { erros };
 }
 
 /* =====================================================================
@@ -464,9 +454,9 @@ function syncUI(moveSliders) {
     const p = PRESETS[b.textContent];
     b.setAttribute('aria-pressed', Object.keys(p).every(k => p[k] === target[k]));
   }
-  const { erros, barras } = validar(target);
+  const { erros } = validar(target);
   document.getElementById('warn').textContent = erros[0] || '';
-  document.getElementById('meta').innerHTML = `≈ <b>${barras}</b> barras · ${target.comprimento}×${target.profundidade} mm`;
+  document.getElementById('meta').innerHTML = `<b>${target.comprimento} × ${target.profundidade}</b> mm · núcleo gyroid`;
   const cad = document.getElementById('cad');
   cad.style.opacity = erros.length ? 0.45 : 1;
   cad.setAttribute('aria-disabled', erros.length ? 'true' : 'false');
@@ -518,7 +508,7 @@ const fabric = new THREE.MeshPhysicalMaterial({
   clippingPlanes: [clip], side: THREE.FrontSide,
 });
 const inner = new THREE.MeshStandardMaterial({ color: 0x3b342d, roughness: 0.95, clippingPlanes: [clip], side: THREE.BackSide });
-const latticeMat = new THREE.MeshStandardMaterial({ color: 0xff5a1f, roughness: 0.42, metalness: 0.0, emissive: 0x6a1a00, emissiveIntensity: 0.25 });
+const latticeMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.0, emissive: 0x5a1600, emissiveIntensity: 0.18 });
 
 // --- casca: grelha de secções interpoladas ---
 const NZ = 72, NP = 150;
@@ -546,20 +536,80 @@ const baseFront = new THREE.Mesh(baseGeo, fabric), baseBack = new THREE.Mesh(bas
 pivot.add(baseFront, baseBack);
 let capFront = null, capBack = null;
 
-// --- lattice instanciado ---
-const MAXI = 6000;
-const barGeo = new THREE.CylinderGeometry(2.3, 2.3, 1, 6, 1, true);
-const nodeGeo = new THREE.IcosahedronGeometry(3.4, 0);
-const bars = new THREE.InstancedMesh(barGeo, latticeMat, MAXI);
-const nodes = new THREE.InstancedMesh(nodeGeo, latticeMat, MAXI);
-bars.frustumCulled = nodes.frustumCulled = false;
-pivot.add(bars, nodes);
+// --- núcleo gyroid (mesma ideia do lattice_gyroid.py, em versão de visualização) ---
+// superfície |g|/|∇g| = parede/2, com parede mais fina na cabeça e mais grossa no rolo
+const NG = 80;
+const gyroid = new MarchingCubes(NG, latticeMat, false, true, 650000);
+gyroid.isolation = 0;
+gyroid.frustumCulled = false;
+pivot.add(gyroid);
+const GY = { celula: 55, paredes: { macio: 2.0, medio: 2.6, firme: 3.4 }, VIS: 2.4, recuo: 3, base: 3 };
+const cMacio = new THREE.Color(0xffb487), cFirme = new THREE.Color(0xd63a06);
+let gyroDirty = true;
 
-const UP = new THREE.Vector3(0, 1, 0);
-const Q = { x: new THREE.Quaternion().setFromUnitVectors(UP, new THREE.Vector3(1, 0, 0)),
-            y: new THREE.Quaternion(),
-            z: new THREE.Quaternion().setFromUnitVectors(UP, new THREE.Vector3(0, 0, 1)) };
-const m4 = new THREE.Matrix4(), v3 = new THREE.Vector3(), s3 = new THREE.Vector3();
+function paredeEm(x, z, P) {          // = mapa_rigidez() do Python
+  const D = P.profundidade, half = P.largura_cabeca / 2, w = 20, R = GY.paredes;
+  const rolo = 1 - S((x - 0.32 * D) / w);
+  const cab = S((x - 0.36 * D) / w) * (1 - S((x - 0.75 * D) / w)) * (1 - S((Math.abs(z) - half) / w));
+  const t = R.medio + (R.firme - R.medio) * rolo;
+  return t + (R.macio - t) * cab;
+}
+function distPoly(poly, x, y) {        // distância com sinal ao contorno (+ dentro)
+  let dmin = Infinity, c = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const xi = poly[i][0], yi = poly[i][1], xj = poly[j][0], yj = poly[j][1];
+    if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) c = !c;
+    const dx = xj - xi, dy = yj - yi, l2 = dx * dx + dy * dy || 1e-9;
+    let t = ((x - xi) * dx + (y - yi) * dy) / l2; t = t < 0 ? 0 : t > 1 ? 1 : t;
+    const ex = xi + t * dx - x, ey = yi + t * dy - y, d = ex * ex + ey * ey;
+    if (d < dmin) dmin = d;
+  }
+  return c ? Math.sqrt(dmin) : -Math.sqrt(dmin);
+}
+function buildGyroid(P) {
+  const L = P.comprimento, D = P.profundidade, m = 8;
+  let H = 0;
+  for (const z of posicoesZ(P, 15)) for (const [, y] of secao(z, P)) H = Math.max(H, y);
+  const lo = [-L / 2 - m, -m, -D / 2 - m], hi = [L / 2 + m, H + m, D / 2 + m];
+  const at = (ax, i) => lo[ax] + (hi[ax] - lo[ax]) * i / NG;
+  const k = 2 * Math.PI / GY.celula, f = gyroid.field, pal = gyroid.palette, N2 = NG * NG;
+  const R = GY.paredes;
+  gyroid.reset();
+  for (let a = 0; a < NG; a++) {
+    const z = at(0, a), az = Math.abs(z);
+    const poly = az <= L / 2 ? secao(z, P) : null;
+    const sz = Math.sin(k * z), cz = Math.cos(k * z);
+    for (let c = 0; c < NG; c++) {
+      const x = D / 2 - at(2, c);
+      const sx = Math.sin(k * x), cx = Math.cos(k * x);
+      const wall = paredeEm(x, z, P), half = wall * GY.VIS / 2;
+      const u = (wall - R.macio) / (R.firme - R.macio);
+      const cr = cMacio.r + (cFirme.r - cMacio.r) * u, cg = cMacio.g + (cFirme.g - cMacio.g) * u, cb = cMacio.b + (cFirme.b - cMacio.b) * u;
+      for (let b = 0; b < NG; b++) {
+        const y = at(1, b), q = N2 * c + NG * b + a;
+        let val = -1e3;
+        if (poly) {
+          const sd = Math.min(distPoly(poly, x, y), L / 2 - az) - GY.recuo;
+          if (sd > -6) {
+            const sy = Math.sin(k * y), cy = Math.cos(k * y);
+            const g = sx * cy + sy * cz + sz * cx;
+            const gx = cx * cy - sz * sx, gy = cy * cz - sx * sy, gz = cz * cx - sy * sz;
+            const grad = k * Math.sqrt(gx * gx + gy * gy + gz * gz);
+            let phi = Math.abs(g) / Math.max(grad, 0.25 * k) - half;
+            phi = Math.max(phi, -sd);
+            phi = Math.min(phi, Math.max(y - GY.base, -sd));
+            val = -phi;
+          }
+        }
+        f[q] = val;
+        pal[q * 3] = cr; pal[q * 3 + 1] = cg; pal[q * 3 + 2] = cb;
+      }
+    }
+  }
+  gyroid.update();
+  gyroid.position.set((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2);
+  gyroid.scale.set((hi[0] - lo[0]) / 2, (hi[1] - lo[1]) / 2, (hi[2] - lo[2]) / 2);
+}
 
 function inside(poly, x, y) {
   let c = false;
@@ -575,7 +625,7 @@ let D2 = 180;
 const W = (x, y, z, out, o) => { out[o] = z; out[o + 1] = y; out[o + 2] = D2 - x; };
 
 const curveTmp = new THREE.CatmullRomCurve3([], false, 'centripetal');
-let flipShell = null, latticeCount = 0;
+let flipShell = null;
 
 function rebuild(P) {
   D2 = P.profundidade / 2;
@@ -618,38 +668,6 @@ function rebuild(P) {
   capFront.castShadow = true;
   pivot.add(capFront, capBack);
 
-  // lattice (mesma grelha que o add-in: passos s/2 + k·s dentro do núcleo)
-  const s = P.celula, e = P.espessura_tecido + 4;
-  const zsL = [], polys = [];
-  let maxX = 0, maxY = 0;
-  for (let z = -L / 2 + s / 2; z < L / 2; z += s) { const p = secao(z, P); zsL.push(z); polys.push(p); for (const [x, y] of p) { maxX = Math.max(maxX, x); maxY = Math.max(maxY, y); } }
-  const xsL = []; for (let x = s / 2; x < maxX; x += s) xsL.push(x);
-  const ysL = []; for (let y = s / 2; y < maxY; y += s) ysL.push(y);
-  const ok = new Uint8Array(zsL.length * xsL.length * ysL.length);
-  const id3 = (a, b, c) => (a * xsL.length + b) * ysL.length + c;
-  zsL.forEach((z, a) => xsL.forEach((x, b) => ysL.forEach((y, c) => {
-    ok[id3(a, b, c)] = inside(polys[a], x, y) && inside(polys[a], x, y + e) && inside(polys[a], x + e, y) && inside(polys[a], x - e, y) ? 1 : 0;
-  })));
-  let nb = 0, nn = 0;
-  const tmp = [0, 0, 0];
-  const bar = (p0, p1, axis) => {
-    if (nb >= MAXI) return;
-    v3.set((p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2, (p0[2] + p1[2]) / 2);
-    s3.set(1, Math.hypot(p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]), 1);
-    bars.setMatrixAt(nb++, m4.compose(v3, Q[axis], s3));
-  };
-  const w = (a, b, c) => { W(xsL[b], ysL[c], zsL[a], tmp, 0); return tmp.slice(); };
-  for (let a = 0; a < zsL.length; a++) for (let b = 0; b < xsL.length; b++) for (let c = 0; c < ysL.length; c++) {
-    if (!ok[id3(a, b, c)]) continue;
-    const p = w(a, b, c);
-    if (nn < MAXI) { v3.set(p[0], p[1], p[2]); s3.set(1, 1, 1); nodes.setMatrixAt(nn++, m4.compose(v3, Q.y, s3)); }
-    if (a + 1 < zsL.length && ok[id3(a + 1, b, c)]) bar(p, w(a + 1, b, c), 'x');
-    if (b + 1 < xsL.length && ok[id3(a, b + 1, c)]) bar(p, w(a, b + 1, c), 'z');
-    if (c + 1 < ysL.length && ok[id3(a, b, c + 1)]) bar(p, w(a, b, c + 1), 'y');
-  }
-  bars.count = nb; nodes.count = nn;
-  bars.instanceMatrix.needsUpdate = nodes.instanceMatrix.needsUpdate = true;
-  latticeCount = nb;
 }
 
 function makeCaps(list) {
@@ -747,7 +765,7 @@ resize(); onScroll(); state.cam.copy(goal.cam); state.look.copy(goal.look); stat
 const io = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); } }), { rootMargin: '0px 0px -10% 0px' });
 document.querySelectorAll('.reveal').forEach(el => io.observe(el));
 
-const cutFill = document.getElementById('cutFill'), cutPct = document.getElementById('cutPct'), barCount = document.getElementById('barCount');
+const cutFill = document.getElementById('cutFill'), cutPct = document.getElementById('cutPct');
 const keys = FIELDS.map(f => f[0]);
 let prev = performance.now();
 function frame(now) {
@@ -760,7 +778,8 @@ function frame(now) {
     const d = target[key] - current[key];
     if (Math.abs(d) > 0.05) { current[key] += d * k(9); moving = true; } else current[key] = target[key];
   }
-  if (moving) rebuild(current);
+  if (moving) { rebuild(current); gyroDirty = true; gyroid.visible = false; }
+  else if (gyroDirty) { buildGyroid(current); gyroDirty = false; gyroid.visible = true; }
 
   // câmara, corte e rotação
   state.cam.lerp(goal.cam, k(3.2)); state.look.lerp(goal.look, k(3.2));
@@ -788,7 +807,6 @@ function frame(now) {
   const pct = Math.round((1 - state.cut) / 0.62 * 100);
   cutFill.style.transform = `scaleX(${Math.max(0, Math.min(1, pct / 100))})`;
   cutPct.textContent = Math.max(0, Math.min(100, pct)) + '%';
-  barCount.textContent = latticeCount.toLocaleString('pt-PT');
 
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
