@@ -202,3 +202,61 @@ if resultado:
         st.code(resultado.get("mensagem", "Sem detalhes disponíveis."))
     else:
         st.warning(resultado.get("mensagem", "Pedido cancelado."))
+
+
+# ------------------------------------------------------------------
+# Núcleo imprimível em gyroid (STL): alternativa imprimível ao lattice
+# de barras do Fusion (sem pontes nem peças soltas, células abertas).
+# ------------------------------------------------------------------
+st.divider()
+st.subheader("Núcleo imprimível (gyroid)")
+try:
+    import lattice_gyroid as lg
+except ImportError as e:
+    lg = None
+    st.info(f"Para gerar o núcleo instala as dependências: `pip install -r requirements.txt` ({e})")
+
+if lg is not None:
+    c1, c2, c3 = st.columns(3)
+    impressora = c1.selectbox("Impressora", list(lg.IMPRESSORAS))
+    material = c2.selectbox("Material", list(lg.MATERIAIS))
+    resolucao = c3.select_slider("Detalhe da malha", options=[2.0, 1.5, 1.25, 1.0], value=1.25,
+                                 format_func=lambda h: f"{h} mm",
+                                 help="Menor = superfície mais lisa, mas mais lento e ficheiros maiores.")
+    n_l, n_p = lg.plano_de_corte(geo.completar(P), lg.IMPRESSORAS[impressora])
+    R = lg.RIGIDEZ
+    st.caption(f"Dividido em {n_l * n_p} peça(s) para caber na impressora. Paredes do gyroid: "
+               f"{R['macio']} mm na cabeça, {R['medio']} mm nas abas, {R['firme']} mm no rolo cervical. "
+               "Valores iniciais, a calibrar com provetes impressos.")
+
+    with st.expander("Ver as zonas de rigidez (corte ao meio da almofada)"):
+        img, esp, ext = lg.corte_central(P)
+        fig, ax = plt.subplots(figsize=(8, 3))
+        im = ax.imshow(esp, origin="lower", extent=ext, cmap="YlOrRd", alpha=0.45)
+        ax.imshow(img.astype(float), origin="lower", extent=ext, cmap="Greys", alpha=img.astype(float) * 0.85)
+        fig.colorbar(im, ax=ax, label="parede (mm)")
+        ax.set_xlabel("profundidade (mm): rolo cervical → cabeça → fundo"); ax.set_ylabel("altura (mm)")
+        ax.set_aspect("equal")
+        st.pyplot(fig); plt.close(fig)
+
+    if st.button("Gerar STL do núcleo", disabled=bool(erros)):
+        barra = st.progress(0.0, text="A começar")
+        r = lg.gerar(P, impressora, material, dict(resolucao=resolucao),
+                     progresso=lambda p, m: barra.progress(min(float(p), 1.0), text=m))
+        for p in r["pecas"]:
+            p.pop("stl", None)                 # o zip já tem tudo; poupa memória
+        st.session_state["gyroid"] = dict(r, P=dict(P), material=material)
+
+    g = st.session_state.get("gyroid")
+    if g:
+        if g["P"] != P:
+            st.warning("As medidas mudaram depois de gerar este núcleo: volta a gerar.")
+        for aviso in g["avisos"]:
+            st.warning(aviso)
+        st.table([{"peça": p["nome"],
+                   "caixa (mm)": "×".join(f"{c:.0f}" for c in p["caixa_mm"]),
+                   "massa (g)": round(p["massa_g"]),
+                   "triângulos": f"{p['triangulos']:,}".replace(",", " ")} for p in g["pecas"]])
+        st.caption(f"Total ≈ {g['massa_total_g'] / 1000:.2f} kg em {g['material']}.")
+        st.download_button("Descarregar STL do núcleo (.zip)", g["zip"],
+                           file_name="nucleo_gyroid.zip", mime="application/zip")

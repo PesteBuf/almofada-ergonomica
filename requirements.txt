@@ -5,3 +5,5 @@ plotly
 opencv-python
 streamlit-image-coordinates
 Pillow
+scipy
+scikit-image

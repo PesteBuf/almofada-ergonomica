@@ -18,3 +18,19 @@ com medidas personalizadas, usando um add-in do Fusion 360.
 1. `pip install -r requirements.txt`
 2. No Fusion 360: Shift+S → Add-Ins → `Almofada_Gen` → Run
 3. Na raiz do projeto: `streamlit run backend/app.py`
+
+## Núcleo imprimível (gyroid)
+
+O lattice de barras do Fusion não é imprimível (barras horizontais com pontes
+de 30 mm e barras soltas na fronteira). Por isso o núcleo é gerado em
+`lattice_gyroid.py` como um **gyroid** (superfície TPMS contínua, sem pontes,
+células abertas), a partir da mesma `geometria.py`:
+
+- rigidez por zonas: parede mais fina na cavidade da cabeça, mais grossa no
+  rolo cervical (valores em `RIGIDEZ`, a calibrar com provetes);
+- remove automaticamente pedaços soltos e divide a almofada em peças que cabem
+  na impressora escolhida (`IMPRESSORAS`);
+- exporta um STL fechado (watertight) por peça.
+
+Na app: secção **Núcleo imprimível (gyroid)** → *Gerar STL do núcleo*.
+Teste em linha de comandos: `python lattice_gyroid.py nucleo.zip`
