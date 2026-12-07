@@ -48,6 +48,7 @@ DEFAULTS = {
     "resolucao": 1.25,    # tamanho do voxel (mm): menor = mais detalhe, mais lento
     "base": 1.6,          # placa contínua na base (mm), dá estabilidade e liga tudo
     "pele": 0.0,          # pele exterior fechada (mm); 0 = células abertas
+    "recuo": None,        # folga à superfície exterior (mm); None = espessura da capa
     "transicao": 20.0,    # largura da passagem suave entre zonas (mm)
 }
 
@@ -177,6 +178,15 @@ def campo(P, opcoes=None):
     parede = np.maximum(mapa_rigidez(P, xs, zs, o["transicao"], o.get("paredes")), 1.6 * h)[:, :, None]
     phi = np.abs(g) / np.maximum(grad, 0.25 * k) - parede / 2
     del g, grad
+    # arestas arredondadas como os filetes do Fusion (abertura morfológica:
+    # encolher r e voltar a crescer r arredonda as arestas convexas com raio r)
+    r = float(P.get("raio_filete", 0) or 0)
+    if r > h:
+        miolo = sd > r
+        sd = np.where(miolo, sd, r - ndimage.distance_transform_edt(~miolo).astype(np.float32) * h)
+    # o núcleo fica DENTRO da capa de tecido (Capa_tecido no Fusion)
+    recuo = P["espessura_tecido"] if o.get("recuo") is None else float(o["recuo"])
+    sd = sd - recuo
     phi = np.maximum(phi, -sd)                   # só dentro da almofada
     Y = ys[None, None, :].astype(np.float32)
     if o["base"] > 0:                            # placa na base
@@ -308,6 +318,35 @@ def gerar(P, impressora="SLS/MJF industrial (380×284×380)",
     return dict(pecas=pecas, zip=zipbuf.getvalue(), massa_total_g=sum(p["massa_g"] for p in pecas),
                 corte=(nz, nx), avisos=avisos, resolucao=h, escala=escala,
                 paredes=dict(opcoes.get("paredes", RIGIDEZ)), celula=opcoes["celula"])
+
+
+def nucleo_para_fusion(P, caminho, alvo_triangulos=400_000, progresso=None):
+    """STL do núcleo inteiro (sem cortes) para o add-in importar no Fusion.
+
+    Eixos e unidades iguais aos do add-in: X = profundidade, Y = altura,
+    Z = comprimento, em mm. É uma versão de VISUALIZAÇÃO: a malha é
+    simplificada para o Fusion a conseguir abrir; o ficheiro para imprimir
+    continua a ser o da secção "Núcleo imprimível". Devolve nº de triângulos."""
+    passo = progresso or (lambda *_: None)
+    try:
+        import fast_simplification as fs
+    except ImportError:
+        fs = None
+    passo(0.1, "A calcular o gyroid para o Fusion")
+    phi, (xs, ys, zs), h, P = campo(P, dict(resolucao=1.5 if fs else 2.0))
+    phi, _ = _so_maior(phi)
+    passo(0.6, "A criar a malha")
+    v, f = _malha(phi, h, (zs[0], xs[0], ys[0]))
+    v, f, _ = _so_maior_malha(v, f)
+    if fs is not None and len(f) > alvo_triangulos:
+        passo(0.8, "A simplificar a malha")
+        v, f = fs.simplify(v.astype(np.float32), f.astype(np.int32),
+                           target_reduction=1 - alvo_triangulos / len(f))
+    v = np.asarray(v)[:, [1, 2, 0]]                  # (z,x,y) -> (x,y,z) do Fusion
+    with open(caminho, "wb") as fh:
+        fh.write(stl_binario(v, np.asarray(f), "nucleo_fusion"))
+    passo(1.0, "Pronto")
+    return len(f)
 
 
 def corte_central(P, opcoes=None, z=0.0, escala=1.0):

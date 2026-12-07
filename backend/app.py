@@ -70,8 +70,6 @@ P = {
 with st.sidebar.expander("Avançado"):
     P["raio_filete"]      = st.slider("Raio de arredondamento", 0, 25, D0["raio_filete"])
     P["espessura_tecido"] = st.slider("Espessura da capa", 1, 5, D0["espessura_tecido"])
-    P["celula"]           = st.slider("Célula do lattice (maior = mais rápido)", 20, 60, D0["celula"])
-    P["raio_barra"]       = st.slider("Raio das barras", 0.8, 3.0, D0["raio_barra"], 0.1)
     P["flare_lateral"]    = st.slider("Transição meio → side sleep (largura)", 20, 120, D0["flare_lateral"], 5)
     P["raio_nariz"]       = st.slider("Arredondamento da frente das extensões", 10, 80, D0["raio_nariz"], 1)
     P["ombro_recuo"]      = st.slider("Espaço do ombro: recuo da base", 20, 160, D0["ombro_recuo"], 5)
@@ -79,7 +77,6 @@ with st.sidebar.expander("Avançado"):
     P["abaulado_fundo"]   = st.slider("Abaulado do fim (centro mais saliente)", 0, 60, D0["abaulado_fundo"], 1)
 
 erros = geo.validar(P)
-barras = geo.estimar_barras(P)
 
 # ------------------------------------------------------------------
 # Pré-visualização (calculada com a MESMA geometria do CAD)
@@ -111,7 +108,7 @@ with col1:
             ax.set_xlabel("comprimento"); ax.set_ylabel("profundidade"); ax.set_zlabel("altura")
             st.pyplot(fig); plt.close(fig)
             st.caption("Para 3D interativo (rodar com o rato): `pip install plotly`")
-        st.caption("Forma exterior aproximada: os filetes, a capa e o lattice só aparecem no CAD.")
+        st.caption("Forma exterior aproximada: os filetes, a capa e o núcleo gyroid só aparecem no CAD.")
     with tabperfil:
         topo, piso = geo.perfis(P)
         fig, ax = plt.subplots(figsize=(8, 5))
@@ -123,7 +120,6 @@ with col1:
 with col2:
     st.subheader("Resumo")
     st.json(P)
-    st.caption(f"Lattice estimado: ~{barras} barras (máx. {geo.LIMITE_BARRAS})")
 
 for e in erros:
     st.error(e)
@@ -138,6 +134,18 @@ a_espera = job is not None and resultado is None
 
 if st.button("Gerar CAD", type="primary", disabled=bool(erros) or a_espera):
     job_id = time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:4]
+    # o núcleo gyroid é gerado aqui (o Python do Fusion não tem scipy/scikit-image)
+    # e o add-in importa-o como malha para dentro da Capa_tecido
+    try:
+        import lattice_gyroid as lg
+        pasta = OUTS / job_id
+        pasta.mkdir(parents=True, exist_ok=True)
+        barra = st.progress(0.0, text="A gerar o núcleo gyroid para o Fusion")
+        lg.nucleo_para_fusion(P, pasta / "nucleo_gyroid_fusion.stl",
+                              progresso=lambda p, m: barra.progress(min(float(p), 1.0), text=m))
+        barra.empty()
+    except ImportError:
+        st.warning("Sem scipy/scikit-image: o CAD vai sair sem núcleo. Corre `pip install -r requirements.txt`.")
     (JOBS / f"{job_id}.job.json").write_text(json.dumps(P), encoding="utf-8")
     escrever_status(job_id, state="queued")
     st.session_state["job"] = {"id": job_id, "t0": time.time()}
@@ -189,9 +197,15 @@ if a_espera:
 if resultado:
     estado = resultado.get("state")
     if estado == "done":
-        st.success(f"Pronto! Pedido {job['id']} ({resultado.get('barras', '?')} barras no lattice)")
+        st.success(f"Pronto! Pedido {job['id']}: capa + núcleo gyroid "
+                   f"({resultado.get('triangulos', 0):,} triângulos)".replace(",", " "))
+        st.caption("O F3D tem a almofada completa (capa + núcleo). O STEP só tem a capa e a forma, "
+                   "porque o formato STEP não guarda malhas: o núcleo para imprimir sai em STL, "
+                   "na secção abaixo.")
         for aviso in resultado.get("avisos", []):
             st.warning(aviso)
+        for nota in resultado.get("notas", []):
+            st.info(nota)
         for nome, mime in (("almofada.step", "application/step"), ("almofada.f3d", "application/octet-stream")):
             f = OUTS / job["id"] / nome
             if f.exists():

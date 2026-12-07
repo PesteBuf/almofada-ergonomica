@@ -214,8 +214,6 @@ def validar(P):
         erros.append("Buraco demasiado largo: ficam menos de 90 mm de parede de cada lado.")
     if P["onda_nuca"] > P["altura_cervical"] - P["altura_cabeca"] - 5:
         erros.append("O ombro da nuca é demasiado alto para a diferença cabeça–rolo.")
-    barras = estimar_barras(P)
-    if barras > LIMITE_BARRAS * MARGEM_BARRAS:
-        erros.append("O lattice teria ~%d barras (máx. %d). Aumenta a célula do lattice."
-                     % (barras, LIMITE_BARRAS))
+    # (o limite de barras deixou de existir: o núcleo agora é um gyroid,
+    #  gerado em lattice_gyroid.py e importado no Fusion como malha)
     return erros

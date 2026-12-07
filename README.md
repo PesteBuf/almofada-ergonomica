@@ -34,9 +34,17 @@ células abertas), a partir da mesma `geometria.py`:
 
 Na app: secção **Núcleo imprimível (gyroid)** → *Gerar STL do núcleo*.
 
+**No Fusion:** ao carregar em *Gerar CAD*, a app gera primeiro o núcleo
+(`outputs/<pedido>/nucleo_gyroid_fusion.stl`, malha simplificada para
+visualização) e o add-in importa-o como corpo de malha `Nucleo_gyroid`,
+dentro da `Capa_tecido` (o núcleo fica recuado a espessura da capa e com as
+arestas arredondadas pelo `raio_filete`). O lattice de barras foi retirado.
+O F3D tem a almofada completa; o STEP só tem a capa/forma (STEP não guarda
+malhas) e o ficheiro para imprimir é o STL da secção do núcleo.
+
 **Protótipo à escala** (1:3, 1:4, 1:5): a forma encolhe numa peça só, mas as
 paredes não descem de `PAREDE_MIN` (1 mm, imprimível em FDM com bico de 0,4 mm)
 e mantêm a proporção entre zonas. A forma é a almofada real em miniatura
-(secção em tamanho real reduzida). Na Standard: 1:5 ≈ 57 g, 1:4 ≈ 99 g em TPU
+(secção em tamanho real reduzida). Na Standard: 1:5 ≈ 51 g, 1:4 ≈ 87 g em TPU
 (limite de 100 g por grupo).
 Teste em linha de comandos: `python lattice_gyroid.py nucleo.zip`

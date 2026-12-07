@@ -3,6 +3,7 @@ import adsk.core, adsk.fusion, traceback, json, os, sys, threading, time, import
 BASE = os.path.abspath(os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", ".."))
 JOBS = os.path.join(BASE, "jobs")
 OUTS = os.path.join(BASE, "outputs")
+NUCLEO_STL = "nucleo_gyroid_fusion.stl"   # escrito pela app em outputs/<job>/
 EVENT_ID = "AlmofadaJobEvent"
 
 # geometria.py (na raiz do projeto) é partilhado com a app Streamlit
@@ -26,8 +27,9 @@ def cm(v):
 # GERACAO
 # ------------------------------------------------------------------
 def gerar(P, pasta_saida):
-    """Gera a almofada e exporta. Devolve (n_barras, avisos)."""
+    """Gera a almofada e exporta. Devolve (n_triangulos_do_nucleo, avisos, notas)."""
     avisos = []
+    notas = []
 
     # validação rápida ANTES do trabalho pesado no Fusion
     erros = geometria.validar(P)
@@ -76,9 +78,15 @@ def gerar(P, pasta_saida):
                 if r <= 0:
                     return None
                 try:
+                    # só as arestas visíveis: as costuras do fundo (assentes no chão,
+                    # onde a superfície chega quase tangente à base) não admitem
+                    # filete e faziam falhar o pedido inteiro
                     arestas = adsk.core.ObjectCollection.create()
                     for ed in corpo.edges:
-                        arestas.add(ed)
+                        if ed.boundingBox.maxPoint.y > cm(1.0):
+                            arestas.add(ed)
+                    if arestas.count == 0:
+                        return None
                     fi = root.features.filletFeatures.createInput()
                     fi.addConstantRadiusEdgeSet(
                         arestas, adsk.core.ValueInput.createByReal(cm(r)), True)
@@ -88,13 +96,16 @@ def gerar(P, pasta_saida):
                     continue
             return None
 
+        # a curva da frente das pontas tem zonas mais apertadas do que o raio
+        # pedido: procura-se o MAIOR raio que o Fusion consegue aplicar
         pedido = P["raio_filete"]
         if pedido > 0:
-            usado = filetar([pedido, pedido / 2.0, 4])
+            usado = filetar([pedido * f for f in (1.0, 0.85, 0.7, 0.6, 0.5, 0.4)] + [4])
             if usado is None:
-                avisos.append("Filete de %.1f mm falhou: a almofada ficou sem arredondamento." % pedido)
+                avisos.append("O arredondamento das pontas falhou: a almofada ficou com arestas vivas.")
             elif usado != pedido:
-                avisos.append("Filete de %.1f mm falhou; usado %.1f mm." % (pedido, usado))
+                notas.append("Arredondamento das pontas: %.1f mm (o maior que esta forma permite; "
+                             "pedido %.1f mm)." % (usado, pedido))
 
         # 3) capa + núcleo
         exterior_tmp = tbm.copy(corpo)
@@ -141,57 +152,29 @@ def gerar(P, pasta_saida):
             capa = root.bRepBodies.add(capa_tmp)
             capa.name = "Capa_tecido"
 
-        # 4) lattice
-        bb = nucleo.boundingBox
-        s = cm(P["celula"]); r = cm(P["raio_barra"]); m = 0.3
-
-        def passos(a, b):
-            v = []; x = a + s / 2.0
-            while x < b:
-                v.append(x); x += s
-            return v
-
-        xs = passos(bb.minPoint.x, bb.maxPoint.x)
-        ys = passos(bb.minPoint.y, bb.maxPoint.y)
-        zs = passos(bb.minPoint.z, bb.maxPoint.z)
-        total = len(ys) * len(zs) + len(xs) * len(ys) + len(xs) * len(zs)
-        if total > geometria.LIMITE_BARRAS:
-            raise ValueError("O lattice teria %d barras (max %d). Aumenta a celula."
-                             % (total, geometria.LIMITE_BARRAS))
-
-        P3 = adsk.core.Point3D.create
-        barras = []
-        for y in ys:
-            for z in zs:
-                barras.append(tbm.createCylinderOrCone(
-                    P3(bb.minPoint.x - m, y, z), r, P3(bb.maxPoint.x + m, y, z), r))
-        for x in xs:
-            for y in ys:
-                barras.append(tbm.createCylinderOrCone(
-                    P3(x, y, bb.minPoint.z - m), r * 0.85, P3(x, y, bb.maxPoint.z + m), r * 0.85))
-        for x in xs:
-            for z in zs:
-                barras.append(tbm.createCylinderOrCone(
-                    P3(x, bb.minPoint.y - m, z), r * 0.7, P3(x, bb.maxPoint.y + m, z), r * 0.7))
-
-        while len(barras) > 1:
-            seguinte = []
-            for i in range(0, len(barras), 2):
-                if i + 1 < len(barras):
-                    tbm.booleanOperation(barras[i], barras[i + 1], adsk.fusion.BooleanTypes.UnionBooleanType)
-                seguinte.append(barras[i])
-            barras = seguinte
-        lattice = barras[0]
-        tbm.booleanOperation(lattice, nucleo, adsk.fusion.BooleanTypes.IntersectionBooleanType)
-        corpo_lat = root.bRepBodies.add(lattice)
-        corpo_lat.name = "Nucleo_lattice"
+        # 4) núcleo gyroid: gerado em Python pela app (lattice_gyroid.py) e
+        #    importado como malha. O lattice de barras foi retirado porque não
+        #    era imprimível (pontes horizontais de 30 mm e barras soltas).
+        stl_nucleo = os.path.join(pasta_saida, NUCLEO_STL)
+        n_tri = 0
+        if os.path.exists(stl_nucleo):
+            malhas = root.meshBodies.add(stl_nucleo, adsk.fusion.MeshUnits.MillimeterMeshUnit)
+            for i in range(malhas.count):
+                malhas.item(i).name = "Nucleo_gyroid"
+                try:
+                    n_tri += malhas.item(i).mesh.triangleCount
+                except:
+                    pass
+        else:
+            avisos.append("Sem núcleo gyroid: o pedido não trouxe o ficheiro %s. "
+                          "Gera o CAD a partir da app (é ela que cria o núcleo)." % NUCLEO_STL)
 
         # 5) exportar
         os.makedirs(pasta_saida, exist_ok=True)
         em = design.exportManager
         em.execute(em.createSTEPExportOptions(os.path.join(pasta_saida, "almofada.step"), root))
         em.execute(em.createFusionArchiveExportOptions(os.path.join(pasta_saida, "almofada.f3d")))
-        return total, avisos
+        return n_tri, avisos, notas
     finally:
         try:
             doc.close(False)
@@ -243,8 +226,8 @@ class JobHandler(adsk.core.CustomEventHandler):
                 with open(os.path.join(JOBS, job_id + ".job.json"), encoding="utf-8") as f:
                     params = json.load(f)
                 P = geometria.completar(params)
-                n, avisos = gerar(P, os.path.join(OUTS, job_id))
-                _write_status(job_id, "done", barras=n, avisos=avisos)
+                n, avisos, notas = gerar(P, os.path.join(OUTS, job_id))
+                _write_status(job_id, "done", triangulos=n, avisos=avisos, notas=notas)
             except:
                 _write_status(job_id, "error", mensagem=traceback.format_exc())
             finally:
