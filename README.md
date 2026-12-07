@@ -36,6 +36,7 @@ Na app: secção **Núcleo imprimível (gyroid)** → *Gerar STL do núcleo*.
 
 **Protótipo à escala** (1:3, 1:4, 1:5): a forma encolhe numa peça só, mas as
 paredes não descem de `PAREDE_MIN` (1 mm, imprimível em FDM com bico de 0,4 mm)
-e mantêm a proporção entre zonas. Na Standard: 1:5 ≈ 47 g, 1:4 ≈ 89 g em TPU
+e mantêm a proporção entre zonas. A forma é a almofada real em miniatura
+(secção em tamanho real reduzida). Na Standard: 1:5 ≈ 57 g, 1:4 ≈ 99 g em TPU
 (limite de 100 g por grupo).
 Teste em linha de comandos: `python lattice_gyroid.py nucleo.zip`

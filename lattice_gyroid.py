@@ -67,7 +67,11 @@ def escalar(P, opcoes, escala):
     o = dict(DEFAULTS, **(opcoes or {}))
     if escala >= 1:
         return P, o
-    P = {k: (v * escala if k in MEDIDAS_LINEARES else v) for k, v in P.items()}
+    # As medidas encolhem, mas a FORMA vem sempre da secção em tamanho real
+    # (a secao() tem pontos fixos em mm, p.ex. a curva da frente): ver _secao().
+    Ps = {k: (v * escala if k in MEDIDAS_LINEARES else v) for k, v in P.items()}
+    Ps["_base"], Ps["_escala"] = dict(P), float(escala)
+    P = Ps
     base_p = o.get("paredes", RIGIDEZ)
     f = max(escala, PAREDE_MIN / min(base_p.values()))   # mantém a proporção entre zonas
     paredes = {z: e * f for z, e in base_p.items()}
@@ -79,6 +83,14 @@ def escalar(P, opcoes, escala):
     return P, o
 
 
+def _secao(z, P):
+    """geo.secao, mas num protótipo = secção real reduzida (miniatura exata)."""
+    s = P.get("_escala", 1.0)
+    if s == 1.0:
+        return geo.secao(z, P)
+    return [(x * s, y * s) for x, y in geo.secao(z / s, P["_base"])]
+
+
 def _S(t):
     t = np.clip(t, 0.0, 1.0)
     return t * t * (3 - 2 * t)
@@ -88,7 +100,7 @@ def _S(t):
 # 1. Forma: voxels dentro da almofada e distância à superfície
 # ------------------------------------------------------------------
 def _grelha(P, h):
-    secs = [(z, geo.secao(z, P)) for z in geo.posicoes_z(P)]
+    secs = [(z, _secao(z, P)) for z in geo.posicoes_z(P)]
     max_x = max(x for _, s in secs for x, _ in s)
     max_y = max(y for _, s in secs for _, y in s)
     L = P["comprimento"]
@@ -108,7 +120,7 @@ def _dentro(P, xs, ys, zs):
     for i, z in enumerate(zs):
         if abs(z) > L / 2:
             continue
-        poly = geo.secao(z, P)
+        poly = _secao(z, P)
         m[i] = _Path(poly + [poly[0]]).contains_points(pts).reshape(X.shape)
     return m
 
@@ -304,7 +316,7 @@ def corte_central(P, opcoes=None, z=0.0, escala=1.0):
     P, o = escalar(P, opcoes, escala)
     h = 0.5 * max(escala, 0.25) if escala < 1 else 0.5
     xs, ys, _ = _grelha(P, h)
-    poly = geo.secao(z, P)
+    poly = _secao(z, P)
     X, Y = np.meshgrid(xs, ys, indexing="ij")
     dentro = _Path(poly + [poly[0]]).contains_points(np.column_stack([X.ravel(), Y.ravel()])).reshape(X.shape)
     k = 2 * math.pi / float(o["celula"])
