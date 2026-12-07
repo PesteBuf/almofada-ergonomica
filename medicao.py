@@ -25,8 +25,8 @@ VISTAS = {
     "frente": {
         "nome": "Frente",
         "pontos": [
-            ("ombro_esq", "Ombro esquerdo: ponto MAIS LARGO do contorno, de lado (onde começa a manga), não o topo do ombro"),
-            ("ombro_dir", "Ombro direito: ponto MAIS LARGO do contorno, de lado (onde começa a manga)"),
+            ("ombro_esq", "Ombro esquerdo: o ponto mais largo do contorno do ombro (não o topo do ombro)"),
+            ("ombro_dir", "Ombro direito: o ponto mais largo do contorno do ombro (não o topo do ombro)"),
             ("cabeca_esq", "Cabeça, lado esquerdo: ponto mais largo, acima da orelha"),
             ("cabeca_dir", "Cabeça, lado direito: ponto mais largo, acima da orelha"),
         ],

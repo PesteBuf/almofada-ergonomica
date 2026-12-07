@@ -40,7 +40,7 @@ def escrever_status(job_id, **dados):
 st.set_page_config(page_title="Almofada ergonómica", layout="wide")
 st.title("Almofada ergonómica personalizável")
 
-FOTOS = "📷 Das fotos"
+FOTOS = "Das fotos (Medir por fotos)"
 presets = dict(geo.PRESETS)
 if "P_fotos" in st.session_state:          # vem da página "Medir por fotos"
     presets = {FOTOS: st.session_state["P_fotos"], **presets}
@@ -95,7 +95,7 @@ with col1:
             fig3.update_layout(scene=dict(aspectmode="data", xaxis_title="comprimento (mm)",
                                           yaxis_title="profundidade (mm)", zaxis_title="altura (mm)"),
                                margin=dict(l=0, r=0, t=0, b=0), height=480)
-            st.plotly_chart(fig3, use_container_width=True)
+            st.plotly_chart(fig3, width="stretch")
         else:
             import numpy as np
             azim = st.slider("Rodar vista", -180, 180, -60, 5)

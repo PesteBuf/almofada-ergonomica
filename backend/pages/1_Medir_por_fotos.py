@@ -12,7 +12,9 @@ import geometria as geo
 import medicao as med
 
 st.set_page_config(page_title="Medir por fotos", layout="wide")
-st.title("📷 Medir por fotos")
+st.title("Medir por fotos")
+st.caption("Duas fotografias (frente e perfil) com um marcador de escala dão as medidas do corpo; "
+           "a app converte-as numa sugestão de medidas para a almofada.")
 
 try:
     from streamlit_image_coordinates import streamlit_image_coordinates
@@ -30,37 +32,43 @@ estado_fotos = st.session_state.setdefault("fotos", {})
 # ------------------------------------------------------------------
 # Instruções e marcador
 # ------------------------------------------------------------------
-with st.expander("Como tirar as fotos", expanded=not estado_fotos):
-    c1, c2 = st.columns([3, 2])
-    with c1:
-        st.markdown(
-            "- **Frente**: de pé, braços caídos, olhar em frente. Câmara à altura do pescoço, a 1,5–2 m.\n"
-            "- **Perfil**: de pé, postura natural, olhar em frente, de lado para a câmara. Não é preciso encostar à parede.\n"
-            "- Cabelo apanhado e roupa justa nos ombros. Podes usar **várias fotos** de cada vista: a app faz a média.\n"
-            "- **Escala**: o marcador tem de estar **à mesma distância da câmara que o corpo** "
-            "(frente: seguro junto ao peito; perfil: **alguém segura-o encostado atrás da nuca e das costas, virado para a câmara**, "
-            "para ficar no plano do meio do corpo. Colado na parede do fundo fica mais longe e as medidas saem erradas). "
-            "Sem marcador, podes marcar as duas pontas de um objeto de medida conhecida (ex.: folha A4 = 210 mm).\n"
-            "- 🔒 As fotos ficam só na memória desta sessão: não são gravadas no disco."
-        )
-    with c2:
-        tam = st.number_input("Lado do quadrado preto do marcador impresso (mm)", 20.0, 300.0,
-                              float(st.session_state.get("aruco_mm", 100.0)), 0.5,
-                              help="Mede com uma régua depois de imprimir.")
-        st.session_state["aruco_mm"] = tam
-        if med.cv2 is not None:
-            st.download_button("Descarregar marcador (PDF A4)", med.marcador_pdf(100),
-                               file_name="marcador_escala_100mm.pdf", mime="application/pdf")
-        else:
-            st.warning("Sem OpenCV não há deteção automática do marcador: "
-                       "`python -m pip install opencv-python`")
+st.subheader("1. Preparar as fotos")
+c_frente, c_perfil, c_escala = st.columns(3)
+with c_frente.container(border=True):
+    st.markdown("**Foto de frente**")
+    st.markdown("- De pé, braços caídos, a olhar em frente.\n"
+                "- Câmara à altura do pescoço, a 1,5–2 m.\n"
+                "- Marcador seguro junto ao peito.")
+with c_perfil.container(border=True):
+    st.markdown("**Foto de perfil**")
+    st.markdown("- De lado para a câmara, postura natural.\n"
+                "- Não é preciso encostar à parede.\n"
+                "- Alguém segura o marcador atrás da nuca e das costas, virado para a câmara.")
+with c_escala.container(border=True):
+    st.markdown("**Marcador de escala**")
+    tam = st.number_input("Lado do quadrado preto, medido depois de imprimir (mm)", 20.0, 300.0,
+                          float(st.session_state.get("aruco_mm", 100.0)), 0.5,
+                          help="Mede com uma régua: se a impressora reduziu a folha, as medidas acertam na mesma.")
+    st.session_state["aruco_mm"] = tam
+    if med.cv2 is not None:
+        st.download_button("Descarregar marcador (PDF A4)", med.marcador_pdf(100),
+                           file_name="marcador_escala_100mm.pdf", mime="application/pdf",
+                           width="stretch")
+    else:
+        st.warning("Sem OpenCV não há deteção automática do marcador: "
+                   "`python -m pip install opencv-python`")
+st.caption("O marcador tem de estar à mesma distância da câmara que o corpo: colado na parede do fundo "
+           "fica mais longe e as medidas saem erradas. Sem marcador, marca-se um objeto de medida conhecida "
+           "(folha A4 = 210 mm). Cabelo apanhado e roupa justa nos ombros ajudam; várias fotos de cada vista "
+           "dão uma média. As fotos ficam só na memória desta sessão e não são gravadas no disco.")
 
 tam_aruco = st.session_state.get("aruco_mm", 100.0)
 
-ficheiros = st.file_uploader("Fotos (frente e/ou perfil)", type=["jpg", "jpeg", "png"],
+st.subheader("2. Carregar as fotos")
+ficheiros = st.file_uploader("Fotos de frente e de perfil (JPG ou PNG)", type=["jpg", "jpeg", "png"],
                              accept_multiple_files=True)
 if not ficheiros:
-    st.info("Carrega pelo menos uma foto de frente e uma de perfil.")
+    st.info("Carrega pelo menos uma foto de frente e uma de perfil para continuar.")
     st.stop()
 
 
@@ -107,9 +115,10 @@ def rotulo(i):
     f = ficheiros[i]; est = estado_fotos[fid_de(f)]
     aruco = procurar_aruco(f.getvalue(), tam_aruco)
     feita = med.proximo_ponto(est["vista"], bool(aruco), est["pontos"]) is None
-    return f"{'✅' if feita else '✏️'} {f.name} ({med.VISTAS[est['vista']]['nome']})"
+    return f"{f.name} · {med.VISTAS[est['vista']]['nome']} · {'concluída' if feita else 'por marcar'}"
 
 
+st.subheader("3. Marcar os pontos")
 i = st.selectbox("Foto a marcar", range(len(ficheiros)), format_func=rotulo)
 f = ficheiros[i]
 fid = fid_de(f)
@@ -139,28 +148,33 @@ with col_ctrl:
 
     necessarios = med.pontos_necessarios(est["vista"], bool(aruco))
     prox = med.proximo_ponto(est["vista"], bool(aruco), est["pontos"])
+    feitos = sum(1 for k, _ in necessarios if k in est["pontos"])
+    st.progress(feitos / max(1, len(necessarios)),
+                text=f"{feitos} de {len(necessarios)} pontos marcados")
     if prox:
         n = [k for k, _ in necessarios].index(prox[0]) + 1
-        st.markdown(f"#### 👉 Ponto {n} de {len(necessarios)}\n**Clica na foto:** {prox[1]}")
+        with st.container(border=True):
+            st.markdown(f"**Ponto {n}:** clica na foto em")
+            st.markdown(prox[1])
     else:
         st.success("Todos os pontos marcados nesta foto.")
 
     b1, b2 = st.columns(2)
-    if b1.button("↩️ Desfazer último", use_container_width=True, disabled=not est["pontos"]):
+    if b1.button("Desfazer último", width="stretch", disabled=not est["pontos"]):
         for k, _ in reversed(necessarios):
             if k in est["pontos"]:
                 del est["pontos"][k]
                 break
         st.rerun()
-    if b2.button("🗑️ Recomeçar foto", use_container_width=True, disabled=not est["pontos"]):
+    if b2.button("Recomeçar foto", width="stretch", disabled=not est["pontos"]):
         est["pontos"] = {}
         st.rerun()
 
     m = med.medir_foto(est["vista"], est["pontos"], escala_da_foto(est, aruco))
     if m:
         st.markdown("**Medidas desta foto**")
-        st.table({"Medida": [med.NOMES_MEDIDAS[k] for k in m],
-                  "mm": [f"{v:.0f}" for v in m.values()]})
+        st.dataframe({"Medida": [med.NOMES_MEDIDAS[k] for k in m],
+                      "mm": [round(v) for v in m.values()]}, hide_index=True, width="stretch")
 
 with col_img:
     # desenha os pontos já marcados numa cópia reduzida da foto
@@ -200,19 +214,21 @@ with col_img:
 # Resumo de todas as fotos -> parâmetros da almofada
 # ------------------------------------------------------------------
 st.divider()
-st.subheader("Resumo de todas as fotos")
+st.subheader("4. Resultado")
 todas = [medidas_da_foto(f) for f in ficheiros]
 comb = med.combinar([m for m in todas if m])
 if not comb:
     st.info("Marca os pontos em pelo menos uma foto para ver as medidas.")
     st.stop()
 
-st.table({
+col_corpo, col_almofada = st.columns(2)
+col_corpo.markdown("**Medidas do corpo** (média de todas as fotos)")
+col_corpo.dataframe({
     "Medida": [med.NOMES_MEDIDAS[k] for k in comb],
-    "Média (mm)": [f"{v[0]:.0f}" for v in comb.values()],
-    "Variação entre fotos (± mm)": [f"{v[1]:.0f}" if v[2] > 1 else "–" for v in comb.values()],
-    "Nº de fotos": [v[2] for v in comb.values()],
-})
+    "Média (mm)": [round(v[0]) for v in comb.values()],
+    "Variação (± mm)": [f"{v[1]:.0f}" if v[2] > 1 else "–" for v in comb.values()],
+    "Fotos": [v[2] for v in comb.values()],
+}, hide_index=True, width="stretch")
 for k, (media, desvio, n) in comb.items():
     if n > 1 and desvio > 10:
         st.warning(f"{med.NOMES_MEDIDAS[k]}: as fotos diferem ±{desvio:.0f} mm. "
@@ -223,18 +239,22 @@ if faltam:
 
 P, notas = med.medidas_para_parametros({k: v[0] for k, v in comb.items()})
 std = geo.PRESETS["Standard"]
-st.markdown("**Almofada sugerida**")
-st.table({
-    "Parâmetro": list(P),
+NOMES_P = {"comprimento": "Comprimento", "profundidade": "Profundidade",
+           "altura_cabeca": "Altura da cavidade da cabeça", "altura_cervical": "Altura do rolo cervical",
+           "altura_aba": "Altura da aba", "largura_cabeca": "Largura do apoio da cabeça",
+           "onda_nuca": "Ombro da nuca"}
+col_almofada.markdown("**Almofada sugerida**")
+col_almofada.dataframe({
+    "Parâmetro": [NOMES_P.get(k, k) for k in P],
     "Sugerido (mm)": list(P.values()),
     "Standard (mm)": [std.get(k, geo.DEFAULTS[k]) for k in P],
-})
+}, hide_index=True, width="stretch")
 for nota in notas:
     st.info(nota)
 st.caption("A conversão medidas → almofada usa valores iniciais a calibrar com testes "
            "(constantes no início do medicao.py).")
 
-if st.button("✅ Usar estas medidas na almofada", type="primary"):
+if st.button("Usar estas medidas na almofada", type="primary"):
     st.session_state["P_fotos"] = P
     st.session_state["P_fotos_versao"] = st.session_state.get("P_fotos_versao", 0) + 1
     st.switch_page("app.py")

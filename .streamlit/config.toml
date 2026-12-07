@@ -1,0 +1,10 @@
+# Tema da app: as mesmas cores da página do site (creme e laranja)
+[theme]
+base = "light"
+primaryColor = "#e2531c"
+backgroundColor = "#ffffff"
+secondaryBackgroundColor = "#f5f1ea"
+textColor = "#1c1a17"
+borderColor = "#e6dfd3"
+showWidgetBorder = true
+baseRadius = "medium"
