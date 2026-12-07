@@ -217,20 +217,32 @@ except ImportError as e:
     st.info(f"Para gerar o núcleo instala as dependências: `pip install -r requirements.txt` ({e})")
 
 if lg is not None:
-    c1, c2, c3 = st.columns(3)
-    impressora = c1.selectbox("Impressora", list(lg.IMPRESSORAS))
-    material = c2.selectbox("Material", list(lg.MATERIAIS))
+    ESCALAS = {"1:1 (produto)": 1.0, "1:3 (protótipo)": 1 / 3, "1:4 (protótipo)": 0.25, "1:5 (protótipo)": 0.2}
+    c0, c1, c2, c3 = st.columns(4)
+    escala = ESCALAS[c0.selectbox("Escala", list(ESCALAS),
+                                  help="Protótipo: a forma encolhe, mas as paredes ficam com pelo menos "
+                                       f"{lg.PAREDE_MIN} mm para serem imprimíveis em FDM.")]
+    prototipo = escala < 1
+    lista_imp = list(lg.IMPRESSORAS)
+    impressora = c1.selectbox("Impressora", lista_imp,
+                              index=lista_imp.index("FDM comum (256×256×256)") if prototipo else 0)
+    lista_mat = list(lg.MATERIAIS)
+    material = c2.selectbox("Material", lista_mat,
+                            index=lista_mat.index("TPU 95A filamento (FDM)") if prototipo else 0)
     resolucao = c3.select_slider("Detalhe da malha", options=[2.0, 1.5, 1.25, 1.0], value=1.25,
-                                 format_func=lambda h: f"{h} mm",
-                                 help="Menor = superfície mais lisa, mas mais lento e ficheiros maiores.")
-    n_l, n_p = lg.plano_de_corte(geo.completar(P), lg.IMPRESSORAS[impressora])
-    R = lg.RIGIDEZ
-    st.caption(f"Dividido em {n_l * n_p} peça(s) para caber na impressora. Paredes do gyroid: "
-               f"{R['macio']} mm na cabeça, {R['medio']} mm nas abas, {R['firme']} mm no rolo cervical. "
-               "Valores iniciais, a calibrar com provetes impressos.")
+                                 format_func=lambda h: f"{h} mm", disabled=prototipo,
+                                 help="Menor = superfície mais lisa, mas mais lento e ficheiros maiores. "
+                                      "No protótipo é escolhido automaticamente.")
+    Pe, oe = lg.escalar(P, dict(resolucao=resolucao), escala)
+    n_l, n_p = lg.plano_de_corte(Pe, lg.IMPRESSORAS[impressora])
+    R = oe.get("paredes", lg.RIGIDEZ)
+    st.caption(f"{'Uma peça só' if n_l * n_p == 1 else f'Dividido em {n_l * n_p} peças'} "
+               f"({Pe['comprimento']:.0f} × {Pe['profundidade']:.0f} mm). Paredes do gyroid: "
+               f"{R['macio']:.1f} mm na cabeça, {R['medio']:.1f} mm nas abas, {R['firme']:.1f} mm no rolo "
+               f"cervical; célula de {oe['celula']:.0f} mm. Valores iniciais, a calibrar com provetes.")
 
     with st.expander("Ver as zonas de rigidez (corte ao meio da almofada)"):
-        img, esp, ext = lg.corte_central(P)
+        img, esp, ext = lg.corte_central(P, escala=escala)
         fig, ax = plt.subplots(figsize=(8, 3))
         im = ax.imshow(esp, origin="lower", extent=ext, cmap="YlOrRd", alpha=0.45)
         ax.imshow(img.astype(float), origin="lower", extent=ext, cmap="Greys", alpha=img.astype(float) * 0.85)
@@ -241,15 +253,16 @@ if lg is not None:
 
     if st.button("Gerar STL do núcleo", disabled=bool(erros)):
         barra = st.progress(0.0, text="A começar")
-        r = lg.gerar(P, impressora, material, dict(resolucao=resolucao),
+        r = lg.gerar(P, impressora, material, dict(resolucao=resolucao), escala=escala,
                      progresso=lambda p, m: barra.progress(min(float(p), 1.0), text=m))
         for p in r["pecas"]:
             p.pop("stl", None)                 # o zip já tem tudo; poupa memória
         st.session_state["gyroid"] = dict(r, P=dict(P), material=material)
+        st.session_state["gyroid"]["escala_txt"] = next(k for k, v in ESCALAS.items() if v == escala)
 
     g = st.session_state.get("gyroid")
     if g:
-        if g["P"] != P:
+        if g["P"] != P or g.get("escala") != escala:
             st.warning("As medidas mudaram depois de gerar este núcleo: volta a gerar.")
         for aviso in g["avisos"]:
             st.warning(aviso)
@@ -257,6 +270,9 @@ if lg is not None:
                    "caixa (mm)": "×".join(f"{c:.0f}" for c in p["caixa_mm"]),
                    "massa (g)": round(p["massa_g"]),
                    "triângulos": f"{p['triangulos']:,}".replace(",", " ")} for p in g["pecas"]])
-        st.caption(f"Total ≈ {g['massa_total_g'] / 1000:.2f} kg em {g['material']}.")
+        st.caption(f"Total ≈ {g['massa_total_g']:.0f} g em {g['material']}, escala {g['escala_txt']}.")
+        if g.get("escala", 1) < 1 and g["massa_total_g"] > 100:
+            st.warning("Passa os 100 g de filamento permitidos por grupo: escolhe uma escala menor.")
         st.download_button("Descarregar STL do núcleo (.zip)", g["zip"],
-                           file_name="nucleo_gyroid.zip", mime="application/zip")
+                           file_name=f"nucleo_gyroid_{g['escala_txt'].split()[0].replace(':', '-')}.zip",
+                           mime="application/zip")

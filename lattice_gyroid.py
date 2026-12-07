@@ -51,6 +51,33 @@ DEFAULTS = {
     "transicao": 20.0,    # largura da passagem suave entre zonas (mm)
 }
 
+# Protótipo à escala: a forma encolhe, mas as paredes não descem abaixo do
+# que uma FDM com bico de 0,4 mm imprime bem (2-3 traços).
+PAREDE_MIN = 1.0          # mm
+CELULA_MIN = 12.0         # mm
+MEDIDAS_LINEARES = ("comprimento", "profundidade", "altura_cabeca", "altura_cervical",
+                    "altura_aba", "largura_cabeca", "onda_nuca", "raio_filete",
+                    "espessura_tecido", "flare_lateral", "raio_nariz", "ombro_recuo",
+                    "raio_fundo", "abaulado_fundo")
+
+
+def escalar(P, opcoes, escala):
+    """Devolve (P, opcoes) para um protótipo à escala `escala` (ex.: 0.2 = 1:5)."""
+    P = geo.completar(P)
+    o = dict(DEFAULTS, **(opcoes or {}))
+    if escala >= 1:
+        return P, o
+    P = {k: (v * escala if k in MEDIDAS_LINEARES else v) for k, v in P.items()}
+    base_p = o.get("paredes", RIGIDEZ)
+    f = max(escala, PAREDE_MIN / min(base_p.values()))   # mantém a proporção entre zonas
+    paredes = {z: e * f for z, e in base_p.items()}
+    o.update(paredes=paredes,
+             celula=max(o["celula"] * escala, CELULA_MIN),
+             base=max(o["base"] * escala, 0.8),
+             transicao=o["transicao"] * escala,
+             resolucao=min(o["resolucao"], min(paredes.values()) / 2.2))
+    return P, o
+
 
 def _S(t):
     t = np.clip(t, 0.0, 1.0)
@@ -94,18 +121,19 @@ def _distancia(dentro, h):
 # ------------------------------------------------------------------
 # 2. Zonas de rigidez (no plano profundidade x comprimento)
 # ------------------------------------------------------------------
-def mapa_rigidez(P, xs, zs, transicao=DEFAULTS["transicao"]):
+def mapa_rigidez(P, xs, zs, transicao=DEFAULTS["transicao"], paredes=None):
     """Espessura da parede (mm) em (x, z): macio na cavidade da cabeça, firme no rolo cervical."""
     D = P["profundidade"]
     half = P["largura_cabeca"] / 2.0
+    R = paredes or RIGIDEZ
     w = max(1.0, transicao)
     X, Z = np.meshgrid(xs, zs)                  # (nz, nx)
     f = X / D
     rolo = 1 - _S((X - 0.32 * D) / w)           # f < ~0.32: rolo cervical
     cabeca = (_S((X - 0.36 * D) / w) * (1 - _S((X - 0.75 * D) / w))
               * (1 - _S((np.abs(Z) - half) / w)))
-    t = RIGIDEZ["medio"] + (RIGIDEZ["firme"] - RIGIDEZ["medio"]) * rolo
-    t = t + (RIGIDEZ["macio"] - t) * cabeca
+    t = R["medio"] + (R["firme"] - R["medio"]) * rolo
+    t = t + (R["macio"] - t) * cabeca
     del f
     return t.astype(np.float32)
 
@@ -134,7 +162,7 @@ def campo(P, opcoes=None):
     gz = cz[:, None, None] * cx[None, :, None] - sy[None, None, :] * sz[:, None, None]
     grad = k * np.sqrt(gx * gx + gy * gy + gz * gz)
     del gx, gy, gz
-    parede = np.maximum(mapa_rigidez(P, xs, zs, o["transicao"]), 1.6 * h)[:, :, None]
+    parede = np.maximum(mapa_rigidez(P, xs, zs, o["transicao"], o.get("paredes")), 1.6 * h)[:, :, None]
     phi = np.abs(g) / np.maximum(grad, 0.25 * k) - parede / 2
     del g, grad
     phi = np.maximum(phi, -sd)                   # só dentro da almofada
@@ -222,10 +250,12 @@ def stl_binario(v, f, nome="nucleo"):
 # 5. Tudo junto
 # ------------------------------------------------------------------
 def gerar(P, impressora="SLS/MJF industrial (380×284×380)",
-          material="TPU 88A em pó (SLS/MJF)", opcoes=None, progresso=None):
+          material="TPU 88A em pó (SLS/MJF)", opcoes=None, progresso=None, escala=1.0):
     """Devolve dict com 'pecas' [{nome, stl(bytes), triangulos, volume_cm3, massa_g,
-    caixa_mm}], 'zip' (bytes), 'massa_total_g', 'avisos'."""
+    caixa_mm}], 'zip' (bytes), 'massa_total_g', 'avisos'.
+    escala < 1 gera um protótipo reduzido (ex.: 0.2 = 1:5) com paredes imprimíveis."""
     avisos = []
+    P, opcoes = escalar(P, opcoes, escala)
     passo = progresso or (lambda *_: None)
     passo(0.05, "A calcular a forma")
     phi, (xs, ys, zs), h, P = campo(P, opcoes)
@@ -264,15 +294,15 @@ def gerar(P, impressora="SLS/MJF industrial (380×284×380)",
                                   caixa_mm=(float(caixa[0]), float(caixa[1]), float(caixa[2]))))
     passo(1.0, "Pronto")
     return dict(pecas=pecas, zip=zipbuf.getvalue(), massa_total_g=sum(p["massa_g"] for p in pecas),
-                corte=(nz, nx), avisos=avisos, resolucao=h)
+                corte=(nz, nx), avisos=avisos, resolucao=h, escala=escala,
+                paredes=dict(opcoes.get("paredes", RIGIDEZ)), celula=opcoes["celula"])
 
 
-def corte_central(P, opcoes=None, z=0.0):
+def corte_central(P, opcoes=None, z=0.0, escala=1.0):
     """Secção 2D do núcleo num plano z (para mostrar as zonas na app/relatório).
     Devolve (img_material, img_t, extent)."""
-    o = dict(DEFAULTS, **(opcoes or {}))
-    P = geo.completar(P)
-    h = 0.5
+    P, o = escalar(P, opcoes, escala)
+    h = 0.5 * max(escala, 0.25) if escala < 1 else 0.5
     xs, ys, _ = _grelha(P, h)
     poly = geo.secao(z, P)
     X, Y = np.meshgrid(xs, ys, indexing="ij")
@@ -283,7 +313,7 @@ def corte_central(P, opcoes=None, z=0.0):
     gy = np.cos(k * Y) * math.cos(k * z) - np.sin(k * X) * np.sin(k * Y)
     gz = math.cos(k * z) * np.cos(k * X) - np.sin(k * Y) * math.sin(k * z)
     grad = k * np.sqrt(gx ** 2 + gy ** 2 + gz ** 2)
-    t = mapa_rigidez(P, xs, np.array([z]), o["transicao"])[0][:, None]
+    t = mapa_rigidez(P, xs, np.array([z]), o["transicao"], o.get("paredes"))[0][:, None]
     mat = dentro & ((np.abs(g) / np.maximum(grad, 0.25 * k) < t / 2) | (Y < o["base"]))
     return mat.T, np.where(dentro, t, np.nan).T, (xs[0], xs[-1], ys[0], ys[-1])
 
