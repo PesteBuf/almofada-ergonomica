@@ -30,6 +30,18 @@ PRESETS = {
     "Pescoço longo": dict(comprimento=620, profundidade=380, altura_cabeca=65, altura_cervical=110, altura_aba=130, largura_cabeca=190),
 }
 
+# Limites (mín, máx, passo) das medidas principais: usados pelos sliders
+# da app e pela medição por fotos, para ficarem sempre coerentes.
+LIMITES = {
+    "comprimento":     (400, 700, 5),
+    "profundidade":    (220, 400, 5),
+    "altura_cabeca":   (40, 130, 1),
+    "altura_cervical": (60, 160, 1),
+    "altura_aba":      (50, 140, 1),
+    "largura_cabeca":  (120, 260, 5),
+    "onda_nuca":       (0, 30, 1),
+}
+
 LIMITE_BARRAS = 1500      # limite prático do lattice no Fusion
 MARGEM_BARRAS = 0.97      # a app bloqueia um pouco antes do limite real
 

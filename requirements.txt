@@ -2,3 +2,6 @@ streamlit>=1.37
 matplotlib
 numpy
 plotly
+opencv-python
+streamlit-image-coordinates
+Pillow

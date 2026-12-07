@@ -40,19 +40,32 @@ def escrever_status(job_id, **dados):
 st.set_page_config(page_title="Almofada ergonómica", layout="wide")
 st.title("Almofada ergonómica personalizável")
 
-preset = st.sidebar.selectbox("Ponto de partida", list(geo.PRESETS))
-base = geo.PRESETS[preset]
-k = preset  # muda as keys quando muda o preset -> sliders repõem valores
+FOTOS = "📷 Das fotos"
+presets = dict(geo.PRESETS)
+if "P_fotos" in st.session_state:          # vem da página "Medir por fotos"
+    presets = {FOTOS: st.session_state["P_fotos"], **presets}
+preset = st.sidebar.selectbox("Ponto de partida", list(presets))
+base = presets[preset]
+# muda as keys quando muda o preset (ou novas medidas) -> sliders repõem valores
+k = preset + (str(st.session_state.get("P_fotos_versao", 0)) if preset == FOTOS else "")
+if "P_fotos" not in st.session_state:
+    st.sidebar.caption("Dica: usa a página **Medir por fotos** para preencher as medidas.")
+
+
+def medida(nome, rotulo, sufixo):
+    lo, hi, passo = geo.LIMITES[nome]
+    return st.sidebar.slider(rotulo, lo, hi, base.get(nome, D0[nome]), passo, key=k + sufixo)
+
 
 st.sidebar.header("Medidas (mm)")
 P = {
-    "comprimento":     st.sidebar.slider("Comprimento (ombros)", 400, 700, base["comprimento"], 5, key=k+"a"),
-    "profundidade":    st.sidebar.slider("Profundidade (cabeça→pescoço)", 220, 400, base["profundidade"], 5, key=k+"b"),
-    "altura_cabeca":   st.sidebar.slider("Altura cavidade da cabeça", 40, 130, base["altura_cabeca"], 1, key=k+"c"),
-    "altura_cervical": st.sidebar.slider("Altura rolo cervical", 60, 160, base["altura_cervical"], 1, key=k+"d"),
-    "altura_aba":      st.sidebar.slider("Altura da aba (lado da cabeça)", 50, 140, base["altura_aba"], 1, key=k+"e"),
-    "largura_cabeca":  st.sidebar.slider("Largura do buraco (orelha a orelha)", 120, 260, base["largura_cabeca"], 5, key=k+"f"),
-    "onda_nuca":       st.sidebar.slider("Ombro da nuca", 0, 30, base.get("onda_nuca", D0["onda_nuca"]), 1, key=k+"h"),
+    "comprimento":     medida("comprimento", "Comprimento (ombros)", "a"),
+    "profundidade":    medida("profundidade", "Profundidade (cabeça→pescoço)", "b"),
+    "altura_cabeca":   medida("altura_cabeca", "Altura cavidade da cabeça", "c"),
+    "altura_cervical": medida("altura_cervical", "Altura rolo cervical", "d"),
+    "altura_aba":      medida("altura_aba", "Altura da aba (lado da cabeça)", "e"),
+    "largura_cabeca":  medida("largura_cabeca", "Largura do buraco (orelha a orelha)", "f"),
+    "onda_nuca":       medida("onda_nuca", "Ombro da nuca", "h"),
 }
 with st.sidebar.expander("Avançado"):
     P["raio_filete"]      = st.slider("Raio de arredondamento", 0, 25, D0["raio_filete"])
