@@ -63,15 +63,17 @@ def _centro(f, P):
 # Canal do pescoço (funil): à frente, por cima do rolo, o meio tem a largura do
 # pescoço; entre estas frações da profundidade alarga até à largura da cabeça.
 FUNIL = (0.10, 0.55)
-FLARE_PESCOCO = 120.0  # mm: rampa canal -> aba junto ao pescoço (na cabeça é flare_lateral)
+FLARE_PESCOCO = 60.0   # mm: rampa canal -> aba junto ao pescoço (na cabeça é flare_lateral)
 
 
 def _funil(f, P):
-    """(meia largura do meio, largura da rampa para a aba) à fração f da profundidade."""
+    """(meia largura do meio, largura da rampa para a aba) à fração f da profundidade.
+    As larguras (largura_pescoco, largura_cabeca) são medidas a MEIA ALTURA da
+    parede: é aí que o pescoço/cabeça apoia e é a abertura que se vê."""
     hh = P["largura_cabeca"] / 2.0
     hp = min(hh, P.get("largura_pescoco", P["largura_cabeca"]) / 2.0)
     fl = max(1.0, P["flare_lateral"])
-    flp = min(fl, FLARE_PESCOCO) if hp < hh else fl
+    flp = min(fl, FLARE_PESCOCO)
     t = _S((f - FUNIL[0]) / (FUNIL[1] - FUNIL[0]))
     return hp + (hh - hp) * t, flp + (fl - flp) * t
 
@@ -122,7 +124,7 @@ def secao(z, P):
 
     def wz_em(x):                                   # 0 no meio, 1 na extensão
         meia, rampa = _funil(fx(x), P)
-        return _S((az - meia) / rampa)
+        return _S((az - meia + rampa / 2.0) / rampa)   # largura a meia altura da parede
 
     wz = wz_em(0.0)                                 # frente: largura do pescoço
     Y = piso_y(0.0)

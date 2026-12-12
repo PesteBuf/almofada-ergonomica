@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+<meta charset="utf-8">
+<!-- Componente "pontos arrastáveis" para a página Medir por fotos.
+     Fala com o Streamlit pelo protocolo de componentes (postMessage), sem bibliotecas. -->
+<style>
+  html, body { margin: 0; padding: 0; background: transparent; font-family: sans-serif; }
+  svg { display: block; touch-action: none; user-select: none; }
+  .ponto { cursor: grab; }
+  .ponto.a-arrastar { cursor: grabbing; }
+  .ponto circle { stroke: #fff; stroke-width: 2; }
+  .ponto text { font-size: 13px; font-weight: 700; paint-order: stroke; stroke: #fff; stroke-width: 3px; pointer-events: none; }
+  .fundo.com-proximo { cursor: crosshair; }
+</style>
+</head>
+<body>
+<svg id="cena"></svg>
+<script>
+const NS = "http://www.w3.org/2000/svg";
+const cena = document.getElementById("cena");
+let args = null, arrasto = null;
+
+function enviar(tipo, dados) {
+  window.parent.postMessage({ isStreamlitMessage: true, type: tipo, ...dados }, "*");
+}
+function devolver(valor) {
+  enviar("streamlit:setComponentValue", { value: valor, dataType: "json" });
+}
+function el(nome, atributos, pai) {
+  const e = document.createElementNS(NS, nome);
+  for (const [k, v] of Object.entries(atributos)) e.setAttribute(k, v);
+  (pai || cena).appendChild(e);
+  return e;
+}
+function posicao(ev) {          // coordenadas do rato no referencial da imagem
+  const r = cena.getBoundingClientRect();
+  const x = (ev.clientX - r.left) * (args.largura / r.width);
+  const y = (ev.clientY - r.top) * (args.altura / r.height);
+  return [Math.max(0, Math.min(args.largura, x)), Math.max(0, Math.min(args.altura, y))];
+}
+
+function desenhar() {
+  const { largura, altura, imagem, pontos, linhas, poligono, proximo } = args;
+  cena.innerHTML = "";
+  cena.setAttribute("viewBox", `0 0 ${largura} ${altura}`);
+  cena.setAttribute("width", "100%");
+  const fundo = el("image", { href: imagem, x: 0, y: 0, width: largura, height: altura,
+                              class: "fundo" + (proximo ? " com-proximo" : "") });
+  if (poligono) el("polygon", { points: poligono.map(p => p.join(",")).join(" "),
+                                fill: "none", stroke: "#00ff00", "stroke-width": 3, "pointer-events": "none" });
+  const grupoLinhas = el("g", { "pointer-events": "none" });
+  const linhasEl = linhas.map(([a, b]) => [a, b, el("line", { stroke: "#fff", "stroke-width": 2 }, grupoLinhas)]);
+  const posPontos = {};
+  pontos.forEach(p => posPontos[p.k] = [p.x, p.y]);
+  function atualizarLinhas() {
+    for (const [a, b, l] of linhasEl) {
+      if (!(a in posPontos) || !(b in posPontos)) { l.setAttribute("visibility", "hidden"); continue; }
+      l.setAttribute("visibility", "visible");
+      l.setAttribute("x1", posPontos[a][0]); l.setAttribute("y1", posPontos[a][1]);
+      l.setAttribute("x2", posPontos[b][0]); l.setAttribute("y2", posPontos[b][1]);
+    }
+  }
+  atualizarLinhas();
+
+  for (const p of pontos) {
+    const g = el("g", { class: "ponto", transform: `translate(${p.x},${p.y})` });
+    el("circle", { r: 7, fill: p.cor }, g);
+    const t = el("text", { x: 10, y: -8, fill: p.cor }, g); t.textContent = p.n;
+    const titulo = el("title", {}, g); titulo.textContent = `${p.n}. ${p.nome} (arrasta para mover)`;
+    g.addEventListener("pointerdown", ev => {
+      ev.preventDefault(); ev.stopPropagation();
+      g.setPointerCapture(ev.pointerId); g.classList.add("a-arrastar");
+      arrasto = { k: p.k, g };
+    });
+    g.addEventListener("pointermove", ev => {
+      if (!arrasto || arrasto.g !== g) return;
+      const [x, y] = posicao(ev);
+      g.setAttribute("transform", `translate(${x},${y})`);
+      posPontos[p.k] = [x, y]; atualizarLinhas();
+    });
+    g.addEventListener("pointerup", ev => {
+      if (!arrasto || arrasto.g !== g) return;
+      g.classList.remove("a-arrastar"); arrasto = null;
+      const [x, y] = posicao(ev);
+      devolver({ tipo: "mover", k: p.k, x, y, t: Date.now() });
+    });
+  }
+  fundo.addEventListener("pointerdown", ev => {
+    if (!proximo) return;
+    const [x, y] = posicao(ev);
+    devolver({ tipo: "novo", k: proximo, x, y, t: Date.now() });
+  });
+  const altPx = cena.getBoundingClientRect().height || altura;
+  enviar("streamlit:setFrameHeight", { height: Math.ceil(altPx) + 4 });
+}
+
+window.addEventListener("message", ev => {
+  if (ev.data && ev.data.type === "streamlit:render") {
+    if (arrasto) return;            // não redesenhar a meio de um arrasto
+    args = ev.data.args;
+    desenhar();
+  }
+});
+window.addEventListener("resize", () => { if (args && !arrasto) desenhar(); });
+enviar("streamlit:componentReady", { apiVersion: 1 });
+</script>
+</body>
+</html>

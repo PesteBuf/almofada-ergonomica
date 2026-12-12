@@ -55,8 +55,9 @@ PONTOS_REFERENCIA = [
 # Mudar só aqui.
 # ------------------------------------------------------------------
 AFUNDAMENTO_LADO = 30      # mm: ombro + colchão + espuma comprimem a dormir de lado
-FOLGA_CABECA = 25          # mm: folga da cavidade em relação à largura da cabeça
-FOLGA_PESCOCO = 0          # mm: folga do canal do pescoço (0: a rampa em S já dá a folga e acompanha o pescoço)
+FOLGA_CABECA = 0           # mm: folga da cavidade (0: a corda já é só a parte da cabeça que lá entra)
+FOLGA_PESCOCO = 0          # mm: folga do canal do pescoço (0: canal = largura do pescoço; a rampa em S dá a folga)
+LARGURA_CABECA_PADRAO = 155  # mm: largura da cabeça quando não há foto de frente
 MARGEM_COMPRIMENTO = 150   # mm: almofada mais comprida que os ombros
 FATOR_ABA = 0.85           # parte plana de cada aba = esta fração da profundidade da cabeça (nuca -> testa);
                            # o resto da cabeça apoia na rampa para a cavidade
@@ -236,24 +237,12 @@ def medidas_para_parametros(medidas):
     notas = []
     m = medidas
 
-    if "largura_cabeca" in m:
-        P["largura_cabeca"] = m["largura_cabeca"] + FOLGA_CABECA
-    if "largura_pescoco" in m:
-        P["largura_pescoco"] = m["largura_pescoco"] + FOLGA_PESCOCO
+    cab_real = m.get("largura_cabeca", LARGURA_CABECA_PADRAO)   # largura da cabeça (orelha a orelha)
+
+    # ---- alturas (não dependem das larguras) ----
     if "largura_ombros" in m:
         P["comprimento"] = m["largura_ombros"] + MARGEM_COMPRIMENTO
-        cab = m.get("largura_cabeca", P["largura_cabeca"] - FOLGA_CABECA)
-        P["altura_aba"] = (m["largura_ombros"] - cab) / 2.0 - AFUNDAMENTO_LADO
-    # Abas para dormir de lado: deitado de lado, a cabeça fica com a medida
-    # nuca -> testa ao longo do comprimento da almofada.
-    prof = m.get("profundidade_cabeca")
-    aba_plana = FATOR_ABA * prof if prof else ABA_PLANA_PADRAO
-    # metade de cima da rampa em S já está quase à altura da aba: conta só metade
-    rampa = geo.DEFAULTS["flare_lateral"] / 2 + geo.DEFAULTS["raio_filete"]   # + arredondamento da ponta
-    comp_abas = P["largura_cabeca"] + 2 * (rampa + aba_plana)
-    if comp_abas > P["comprimento"]:
-        P["comprimento"] = comp_abas
-        notas.append(f"Comprimento aumentado para cada aba ter ~{aba_plana:.0f} mm planos para dormir de lado.")
+        P["altura_aba"] = (m["largura_ombros"] - cab_real) / 2.0 - AFUNDAMENTO_LADO
     if "avanco_cabeca" in m:
         P["altura_cabeca"] = BASE_CABECA + FATOR_AVANCO * m["avanco_cabeca"]
     if "lordose_cervical" in m:
@@ -264,15 +253,7 @@ def medidas_para_parametros(medidas):
         P["altura_cervical"] = t * P["altura_cabeca"] + FATOR_LORDOSE * m["lordose_cervical"]
     if "comprimento_pescoco" in m:
         P["profundidade"] = BASE_PROFUNDIDADE + m["comprimento_pescoco"]
-
     P = {k: _ajustar(k, v) for k, v in P.items()}
-    if P["largura_pescoco"] > P["largura_cabeca"]:
-        P["largura_pescoco"] = P["largura_cabeca"]
-        notas.append("Canal do pescoço igualado à largura da cavidade da cabeça (não pode ser mais largo).")
-    plana = (P["comprimento"] - P["largura_cabeca"]) / 2 - rampa
-    if plana < aba_plana - 5:
-        notas.append(f"Comprimento no máximo da app: cada aba fica só com ~{plana:.0f} mm planos "
-                     f"(o ideal seriam {aba_plana:.0f} mm).")
 
     # garantir as regras do geometria.validar (com nota quando corrigimos)
     aba_max = geo.LIMITES["altura_aba"][1]
@@ -291,10 +272,43 @@ def medidas_para_parametros(medidas):
     if P["altura_aba"] < P["altura_cervical"] + 10:
         P["altura_aba"] = _ajustar("altura_aba", P["altura_cervical"] + 10)
         notas.append("Aba subida para ficar 10 mm acima do rolo cervical.")
+    P["onda_nuca"] = min(P["onda_nuca"], P["altura_cervical"] - P["altura_cabeca"] - 5)
+
+    # ---- larguras ----
+    # Deitado de costas só a parte de trás da cabeça entra na cavidade. A largura
+    # da cavidade é medida a meia altura da parede (d = metade de aba - cavidade):
+    # aí a cabeça ocupa a corda de um círculo com a sua largura, 2 * sqrt(d * (L - d)).
+    d = (P["altura_aba"] - P["altura_cabeca"]) / 2.0
+    corda = 2.0 * math.sqrt(d * (cab_real - d)) if d < cab_real / 2.0 else cab_real
+    P["largura_cabeca"] = corda + FOLGA_CABECA
+    if "largura_pescoco" in m:
+        P["largura_pescoco"] = m["largura_pescoco"] + FOLGA_PESCOCO
+    if P["largura_pescoco"] > P["largura_cabeca"]:
+        P["largura_cabeca"] = P["largura_pescoco"]
+        notas.append("Cavidade da cabeça alargada até à largura do canal do pescoço.")
+    for k in ("largura_cabeca", "largura_pescoco"):
+        P[k] = _ajustar(k, P[k])
+    P["largura_pescoco"] = min(P["largura_pescoco"], P["largura_cabeca"])
+
+    # Abas para dormir de lado: deitado de lado, a cabeça fica com a medida
+    # nuca -> testa ao longo do comprimento da almofada.
+    prof = m.get("profundidade_cabeca")
+    aba_plana = FATOR_ABA * prof if prof else ABA_PLANA_PADRAO
+    # a largura da cavidade é a meia altura da parede: a metade de cima da rampa
+    # fica para fora dela (e já está quase à altura da aba)
+    rampa = geo.DEFAULTS["flare_lateral"] / 2 + geo.DEFAULTS["raio_filete"]   # + arredondamento da ponta
+    comp_abas = P["largura_cabeca"] + 2 * (rampa + aba_plana)
+    if comp_abas > P["comprimento"]:
+        P["comprimento"] = comp_abas
+        notas.append(f"Comprimento aumentado para cada aba ter ~{aba_plana:.0f} mm planos para dormir de lado.")
+    P["comprimento"] = _ajustar("comprimento", P["comprimento"])
     if (P["comprimento"] - P["largura_cabeca"]) / 2 < 90:
         P["comprimento"] = _ajustar("comprimento", P["largura_cabeca"] + 180 + 4)
         notas.append("Comprimento aumentado para deixar 90 mm de parede de cada lado da cabeça.")
-    P["onda_nuca"] = min(P["onda_nuca"], P["altura_cervical"] - P["altura_cabeca"] - 5)
+    plana = (P["comprimento"] - P["largura_cabeca"]) / 2 - rampa
+    if plana < aba_plana - 5:
+        notas.append(f"Comprimento no máximo da app: cada aba fica só com ~{plana:.0f} mm planos "
+                     f"(o ideal seriam {aba_plana:.0f} mm).")
 
     erros = geo.validar(P)
     if erros:

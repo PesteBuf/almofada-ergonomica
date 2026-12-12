@@ -64,7 +64,7 @@ P = {
     "altura_cabeca":   medida("altura_cabeca", "Altura cavidade da cabeça", "c"),
     "altura_cervical": medida("altura_cervical", "Altura rolo cervical", "d"),
     "altura_aba":      medida("altura_aba", "Altura da aba (lado da cabeça)", "e"),
-    "largura_cabeca":  medida("largura_cabeca", "Largura do buraco (orelha a orelha)", "f"),
+    "largura_cabeca":  medida("largura_cabeca", "Largura da cavidade da cabeça", "f"),
     "largura_pescoco": medida("largura_pescoco", "Largura do canal do pescoço", "g"),
     "onda_nuca":       medida("onda_nuca", "Ombro da nuca", "h"),
 }
@@ -121,6 +121,11 @@ with col1:
 with col2:
     st.subheader("Resumo")
     st.json(P)
+    corpo = st.session_state.get("medidas_fotos")
+    if preset == FOTOS and corpo:
+        st.subheader("Medidas do corpo (das fotos)")
+        st.dataframe({"Medida": list(corpo), "mm": list(corpo.values())},
+                     hide_index=True, width="stretch")
 
 for e in erros:
     st.error(e)

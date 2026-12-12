@@ -1,4 +1,4 @@
-import io, sys
+import base64, io, sys
 from pathlib import Path
 
 import numpy as np
@@ -17,13 +17,10 @@ st.title("Medir por fotos")
 st.caption("Duas fotografias (frente e perfil) com um marcador de escala dão as medidas do corpo; "
            "a app converte-as numa sugestão de medidas para a almofada.")
 
-try:
-    from streamlit_image_coordinates import streamlit_image_coordinates
-except ImportError:
-    st.error("Falta um componente. No terminal, corre:\n\n"
-             "`python -m pip install streamlit-image-coordinates opencv-python`\n\n"
-             "e reinicia a app.")
-    st.stop()
+BACKEND = Path(__file__).resolve().parent.parent
+if str(BACKEND) not in sys.path:
+    sys.path.insert(0, str(BACKEND))
+from componentes import pontos_arrastaveis as _pontos   # pontos arrastáveis sobre a foto
 
 LARG_MAX = 720          # largura máxima da foto no ecrã (px)
 CORES = ["#e6194b", "#3cb44b", "#4363d8", "#f58231", "#911eb4", "#42d4f4"]
@@ -113,6 +110,16 @@ def aplicar_auto(f, est, vista=None):
     est["pontos"].update(res["pontos"])
 
 
+@st.cache_data(show_spinner=False, max_entries=20)
+def imagem_ecra(dados, largura):
+    """Foto reduzida para o ecrã, como data URL JPEG. Devolve (url, altura)."""
+    im = Image.fromarray(carregar(dados))
+    altura = round(im.height * largura / im.width)
+    buf = io.BytesIO()
+    im.resize((largura, altura)).save(buf, "JPEG", quality=85)
+    return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode(), altura
+
+
 def fid_de(f):
     return f"{f.name}-{f.size}"
 
@@ -139,7 +146,7 @@ def medidas_da_foto(f):
 # ------------------------------------------------------------------
 auto = st.toggle("Detetar os pontos automaticamente (IA)", value=DET_OK, disabled=not DET_OK,
                  help="O MediaPipe encontra a pessoa na foto; a nuca, a C7 e os pontos mais largos "
-                      "saem do contorno da silhueta. Depois podes corrigir qualquer ponto com um clique.")
+                      "saem do contorno da silhueta. Depois podes corrigir qualquer ponto arrastando-o na foto.")
 if not DET_OK:
     st.caption(f"{DET_MOTIVO} e reinicia a app. Até lá, marca os pontos à mão.")
 if auto:
@@ -165,7 +172,11 @@ def rotulo(i):
 
 
 st.subheader("3. Confirmar os pontos" if auto else "3. Marcar os pontos")
-i = st.selectbox("Foto", range(len(ficheiros)), format_func=rotulo)
+# o nome mostrado não pode mudar (senão o Streamlit volta à 1.ª foto): o estado vai à parte
+if st.session_state.get("foto_atual", 0) >= len(ficheiros):
+    st.session_state["foto_atual"] = 0
+i = st.selectbox("Foto", range(len(ficheiros)), format_func=lambda j: ficheiros[j].name, key="foto_atual")
+st.caption(rotulo(i))
 f = ficheiros[i]
 fid = fid_de(f)
 est = estado_fotos[fid]
@@ -191,7 +202,7 @@ with col_ctrl:
         st.warning(f"Deteção automática falhou: {res_auto['erro']} Marca os pontos à mão.")
     elif res_auto:
         st.caption("Pontos detetados automaticamente. Confirma-os na foto; se algum estiver fora, "
-                   "escolhe-o em *Corrigir um ponto* e clica no sítio certo.")
+                   "arrasta-o para o sítio certo.")
         for aviso in res_auto["avisos"]:
             st.warning(aviso)
 
@@ -214,14 +225,7 @@ with col_ctrl:
             st.markdown(f"**Ponto {n}:** clica na foto em")
             st.markdown(prox[1])
     else:
-        st.success("Todos os pontos marcados nesta foto.")
-
-    corrigir = None
-    if not prox:
-        nomes = {k: f"{n}. {d.split(':')[0]}" for n, (k, d) in enumerate(necessarios, 1)}
-        corrigir = st.selectbox("Corrigir um ponto", [None] + list(nomes), key=f"corr_{fid}",
-                                format_func=lambda k: "— nenhum —" if k is None else nomes[k],
-                                help="Escolhe o ponto e clica na foto onde ele devia estar.")
+        st.success("Todos os pontos marcados nesta foto. Para corrigir um, arrasta-o na foto.")
 
     b1, b2, b3 = st.columns(3)
     if b1.button("Desfazer último", width="stretch", disabled=not est["pontos"]):
@@ -245,39 +249,25 @@ with col_ctrl:
                       "mm": [round(v) for v in m.values()]}, hide_index=True, width="stretch")
 
 with col_img:
-    # desenha os pontos já marcados numa cópia reduzida da foto
+    # foto com os pontos por cima: arrastar move um ponto, clicar marca o próximo
     larg_ecra = min(LARG_MAX, larg)
     s = larg_ecra / float(larg)
-    vis = Image.fromarray(img).resize((larg_ecra, int(alt * s)))
-    d = ImageDraw.Draw(vis)
-    if aruco:
-        d.polygon([(x * s, y * s) for x, y in aruco[1]], outline="#00ff00", width=3)
+    url, alt_ecra = imagem_ecra(f.getvalue(), larg_ecra)
     ordem = [k for k, _ in necessarios]
+    nomes = {k: d.split(":")[0] for k, d in necessarios}
+    pontos_ecra = [dict(k=k, x=float(x * s), y=float(y * s), n=ordem.index(k) + 1, nome=nomes[k],
+                        cor=CORES[ordem.index(k) % len(CORES)])
+                   for k, (x, y) in est["pontos"].items() if k in ordem]
     pares = [("ref_a", "ref_b"), ("ombro_esq", "ombro_dir"), ("cabeca_esq", "cabeca_dir"), ("pescoco_esq", "pescoco_dir"),
              ("occipital", "costas"), ("occipital", "c7"), ("occipital", "testa")]
-    for a, b in pares:
-        if a in est["pontos"] and b in est["pontos"]:
-            (xa, ya), (xb, yb) = est["pontos"][a], est["pontos"][b]
-            d.line([(xa * s, ya * s), (xb * s, yb * s)], fill="#ffffff", width=2)
-    for k, (x, y) in est["pontos"].items():
-        n = ordem.index(k) if k in ordem else 0
-        cor = CORES[n % len(CORES)]
-        r = 6
-        d.ellipse([x * s - r, y * s - r, x * s + r, y * s + r], fill=cor, outline="white", width=2)
-        d.text((x * s + 9, y * s - 8), str(n + 1), fill=cor, stroke_width=2, stroke_fill="white")
-
-    clique = streamlit_image_coordinates(vis, key=f"img_{fid}", width=larg_ecra, cursor="crosshair")
-    alvo = prox[0] if prox else corrigir
-    if clique and alvo:
-        marca = (clique.get("unix_time"), clique["x"], clique["y"])
-        if marca != est["ultimo"]:
-            est["ultimo"] = marca
-            esc_x = larg / float(clique.get("width") or larg_ecra)
-            esc_y = alt / float(clique.get("height") or int(alt * s))
-            est["pontos"][alvo] = (clique["x"] * esc_x, clique["y"] * esc_y)
-            st.rerun()
-    elif clique:
-        est["ultimo"] = (clique.get("unix_time"), clique["x"], clique["y"])
+    ev = _pontos(imagem=url, largura=larg_ecra, altura=alt_ecra, pontos=pontos_ecra,
+                 linhas=[list(p) for p in pares],
+                 poligono=[[float(x * s), float(y * s)] for x, y in aruco[1]] if aruco else None,
+                 proximo=prox[0] if prox else None, key=f"pts_{fid}", default=None)
+    if ev and ev.get("t") != est["ultimo"] and ev.get("k") in ordem:
+        est["ultimo"] = ev["t"]
+        est["pontos"][ev["k"]] = (ev["x"] / s, ev["y"] / s)
+        st.rerun()
 
 # ------------------------------------------------------------------
 # Resumo de todas as fotos -> parâmetros da almofada
@@ -327,5 +317,6 @@ st.caption("A conversão medidas → almofada usa valores iniciais a calibrar co
 
 if st.button("Usar estas medidas na almofada", type="primary"):
     st.session_state["P_fotos"] = P
+    st.session_state["medidas_fotos"] = {med.NOMES_MEDIDAS[k]: round(v[0]) for k, v in comb.items()}
     st.session_state["P_fotos_versao"] = st.session_state.get("P_fotos_versao", 0) + 1
     st.switch_page("app.py")
