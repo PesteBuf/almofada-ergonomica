@@ -57,7 +57,7 @@ DEFAULTS = {
 PAREDE_MIN = 1.0          # mm
 CELULA_MIN = 12.0         # mm
 MEDIDAS_LINEARES = ("comprimento", "profundidade", "altura_cabeca", "altura_cervical",
-                    "altura_aba", "largura_cabeca", "onda_nuca", "raio_filete",
+                    "altura_aba", "largura_cabeca", "largura_pescoco", "onda_nuca", "raio_filete",
                     "espessura_tecido", "flare_lateral", "raio_nariz", "ombro_recuo",
                     "raio_fundo", "abaulado_fundo")
 

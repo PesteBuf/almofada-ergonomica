@@ -65,12 +65,13 @@ P = {
     "altura_cervical": medida("altura_cervical", "Altura rolo cervical", "d"),
     "altura_aba":      medida("altura_aba", "Altura da aba (lado da cabeça)", "e"),
     "largura_cabeca":  medida("largura_cabeca", "Largura do buraco (orelha a orelha)", "f"),
+    "largura_pescoco": medida("largura_pescoco", "Largura do canal do pescoço", "g"),
     "onda_nuca":       medida("onda_nuca", "Ombro da nuca", "h"),
 }
 with st.sidebar.expander("Avançado"):
     P["raio_filete"]      = st.slider("Raio de arredondamento", 0, 25, D0["raio_filete"])
     P["espessura_tecido"] = st.slider("Espessura da capa", 1, 5, D0["espessura_tecido"])
-    P["flare_lateral"]    = st.slider("Transição meio → side sleep (largura)", 20, 120, D0["flare_lateral"], 5)
+    P["flare_lateral"]    = st.slider("Transição meio → side sleep (largura)", 20, 200, D0["flare_lateral"], 5)
     P["raio_nariz"]       = st.slider("Arredondamento da frente das extensões", 10, 80, D0["raio_nariz"], 1)
     P["ombro_recuo"]      = st.slider("Espaço do ombro: recuo da base", 20, 160, D0["ombro_recuo"], 5)
     P["raio_fundo"]       = st.slider("Arredondado do fim (profundidade da curva)", 0, 120, D0["raio_fundo"], 1)

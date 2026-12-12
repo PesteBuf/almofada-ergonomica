@@ -8,6 +8,8 @@ com medidas personalizadas, usando um add-in do Fusion 360.
 | Pasta / ficheiro | Função |
 |---|---|
 | `geometria.py` | Geometria partilhada (secções, validação, estimativa do lattice) |
+| `medicao.py` | Medição por fotos: escala (ArUco), medidas do corpo e conversão para a almofada |
+| `deteccao.py` | Deteção automática dos pontos nas fotos (MediaPipe Pose + silhueta) |
 | `backend/app.py` | App Streamlit: parâmetros, pré-visualização 3D e envio de pedidos |
 | `fusion_addin/Almofada_Gen/` | Add-in do Fusion 360 que gera o modelo e exporta STEP/F3D |
 | `jobs/` | Fila de pedidos (criada automaticamente, não vai para o Git) |
@@ -18,6 +20,21 @@ com medidas personalizadas, usando um add-in do Fusion 360.
 1. `pip install -r requirements.txt`
 2. No Fusion 360: Shift+S → Add-Ins → `Almofada_Gen` → Run
 3. Na raiz do projeto: `streamlit run backend/app.py`
+
+## Medição por fotos
+
+Página **Medir por fotos**: uma foto de frente e outra de perfil, com o
+marcador ArUco impresso a dar a escala. Os pontos (ombros, cabeça,
+occipital, nuca, C7, costas) são detetados automaticamente:
+
+- o **MediaPipe Pose Landmarker** encontra a pessoa e devolve orelhas,
+  nariz, ombros e a máscara (silhueta);
+- a nuca, a C7 e os pontos mais largos saem do contorno da silhueta
+  (`deteccao.py`, ajustes no início do ficheiro);
+- cada ponto pode ser corrigido com um clique; sem MediaPipe, marca-se à mão.
+
+O modelo (`pose_landmarker_heavy.task`, ~30 MB) é descarregado para
+`modelos/` na primeira utilização.
 
 ## Núcleo imprimível (gyroid)
 

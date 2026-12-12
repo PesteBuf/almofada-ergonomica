@@ -10,6 +10,7 @@ if str(BASE) not in sys.path:
     sys.path.insert(0, str(BASE))
 import geometria as geo
 import medicao as med
+import deteccao as det
 
 st.set_page_config(page_title="Medir por fotos", layout="wide")
 st.title("Medir por fotos")
@@ -83,6 +84,35 @@ def procurar_aruco(dados, tamanho):
     return med.detetar_aruco(carregar(dados), tamanho)
 
 
+DET_OK, DET_MOTIVO = det.disponivel()
+
+
+@st.cache_resource(show_spinner="A preparar o modelo de IA (≈30 MB, só da primeira vez)…")
+def preparar_modelo():
+    det.garantir_modelo()
+    return True
+
+
+@st.cache_data(show_spinner="A detetar os pontos…", max_entries=40)
+def detetar_auto(dados, vista, cantos):
+    try:
+        return det.detetar(carregar(dados), vista, cantos)
+    except det.ErroDetecao as e:
+        return {"erro": str(e)}
+
+
+def aplicar_auto(f, est, vista=None):
+    """Põe na foto os pontos detetados (mantém os pontos de referência)."""
+    aruco = procurar_aruco(f.getvalue(), tam_aruco)
+    res = detetar_auto(f.getvalue(), vista, aruco[1] if aruco else None)
+    est["auto"] = res
+    if "erro" in res:
+        return
+    est["vista"] = res["vista"]
+    est["pontos"] = {k: v for k, v in est["pontos"].items() if k.startswith("ref_")}
+    est["pontos"].update(res["pontos"])
+
+
 def fid_de(f):
     return f"{f.name}-{f.size}"
 
@@ -107,8 +137,24 @@ def medidas_da_foto(f):
 # ------------------------------------------------------------------
 # Escolher foto
 # ------------------------------------------------------------------
+auto = st.toggle("Detetar os pontos automaticamente (IA)", value=DET_OK, disabled=not DET_OK,
+                 help="O MediaPipe encontra a pessoa na foto; a nuca, a C7 e os pontos mais largos "
+                      "saem do contorno da silhueta. Depois podes corrigir qualquer ponto com um clique.")
+if not DET_OK:
+    st.caption(f"{DET_MOTIVO} e reinicia a app. Até lá, marca os pontos à mão.")
+if auto:
+    try:
+        preparar_modelo()
+    except det.ErroDetecao as e:
+        st.error(str(e))
+        auto = False
+
 for f in ficheiros:
-    estado_fotos.setdefault(fid_de(f), {"vista": "frente", "pontos": {}, "ultimo": None, "ref_mm": 210.0})
+    est_f = estado_fotos.setdefault(fid_de(f), {"vista": "frente", "pontos": {}, "ultimo": None,
+                                                "ref_mm": 210.0, "auto": None})
+    sem_pontos = not any(not k.startswith("ref_") for k in est_f["pontos"])
+    if auto and est_f.get("auto") is None and sem_pontos:
+        aplicar_auto(f, est_f)
 
 
 def rotulo(i):
@@ -118,8 +164,8 @@ def rotulo(i):
     return f"{f.name} · {med.VISTAS[est['vista']]['nome']} · {'concluída' if feita else 'por marcar'}"
 
 
-st.subheader("3. Marcar os pontos")
-i = st.selectbox("Foto a marcar", range(len(ficheiros)), format_func=rotulo)
+st.subheader("3. Confirmar os pontos" if auto else "3. Marcar os pontos")
+i = st.selectbox("Foto", range(len(ficheiros)), format_func=rotulo)
 f = ficheiros[i]
 fid = fid_de(f)
 est = estado_fotos[fid]
@@ -136,7 +182,18 @@ with col_ctrl:
     if nova != est["vista"]:
         est["vista"] = nova
         est["pontos"] = {k: v for k, v in est["pontos"].items() if k.startswith("ref_")}
+        if auto:
+            aplicar_auto(f, est, nova)
         st.rerun()
+
+    res_auto = est.get("auto") if auto else None
+    if res_auto and "erro" in res_auto:
+        st.warning(f"Deteção automática falhou: {res_auto['erro']} Marca os pontos à mão.")
+    elif res_auto:
+        st.caption("Pontos detetados automaticamente. Confirma-os na foto; se algum estiver fora, "
+                   "escolhe-o em *Corrigir um ponto* e clica no sítio certo.")
+        for aviso in res_auto["avisos"]:
+            st.warning(aviso)
 
     if aruco:
         st.success(f"Marcador detetado: {aruco[0]:.3f} mm por pixel")
@@ -159,7 +216,14 @@ with col_ctrl:
     else:
         st.success("Todos os pontos marcados nesta foto.")
 
-    b1, b2 = st.columns(2)
+    corrigir = None
+    if not prox:
+        nomes = {k: f"{n}. {d.split(':')[0]}" for n, (k, d) in enumerate(necessarios, 1)}
+        corrigir = st.selectbox("Corrigir um ponto", [None] + list(nomes), key=f"corr_{fid}",
+                                format_func=lambda k: "— nenhum —" if k is None else nomes[k],
+                                help="Escolhe o ponto e clica na foto onde ele devia estar.")
+
+    b1, b2, b3 = st.columns(3)
     if b1.button("Desfazer último", width="stretch", disabled=not est["pontos"]):
         for k, _ in reversed(necessarios):
             if k in est["pontos"]:
@@ -169,8 +233,12 @@ with col_ctrl:
     if b2.button("Recomeçar foto", width="stretch", disabled=not est["pontos"]):
         est["pontos"] = {}
         st.rerun()
+    if b3.button("Detetar de novo", width="stretch", disabled=not auto):
+        aplicar_auto(f, est, est["vista"])
+        st.rerun()
 
     m = med.medir_foto(est["vista"], est["pontos"], escala_da_foto(est, aruco))
+    m = {k: v for k, v in m.items() if k in med.NOMES_MEDIDAS}   # sem valores internos (_...)
     if m:
         st.markdown("**Medidas desta foto**")
         st.dataframe({"Medida": [med.NOMES_MEDIDAS[k] for k in m],
@@ -185,8 +253,8 @@ with col_img:
     if aruco:
         d.polygon([(x * s, y * s) for x, y in aruco[1]], outline="#00ff00", width=3)
     ordem = [k for k, _ in necessarios]
-    pares = [("ref_a", "ref_b"), ("ombro_esq", "ombro_dir"), ("cabeca_esq", "cabeca_dir"),
-             ("occipital", "costas"), ("occipital", "c7")]
+    pares = [("ref_a", "ref_b"), ("ombro_esq", "ombro_dir"), ("cabeca_esq", "cabeca_dir"), ("pescoco_esq", "pescoco_dir"),
+             ("occipital", "costas"), ("occipital", "c7"), ("occipital", "testa")]
     for a, b in pares:
         if a in est["pontos"] and b in est["pontos"]:
             (xa, ya), (xb, yb) = est["pontos"][a], est["pontos"][b]
@@ -199,13 +267,14 @@ with col_img:
         d.text((x * s + 9, y * s - 8), str(n + 1), fill=cor, stroke_width=2, stroke_fill="white")
 
     clique = streamlit_image_coordinates(vis, key=f"img_{fid}", width=larg_ecra, cursor="crosshair")
-    if clique and prox:
+    alvo = prox[0] if prox else corrigir
+    if clique and alvo:
         marca = (clique.get("unix_time"), clique["x"], clique["y"])
         if marca != est["ultimo"]:
             est["ultimo"] = marca
             esc_x = larg / float(clique.get("width") or larg_ecra)
             esc_y = alt / float(clique.get("height") or int(alt * s))
-            est["pontos"][prox[0]] = (clique["x"] * esc_x, clique["y"] * esc_y)
+            est["pontos"][alvo] = (clique["x"] * esc_x, clique["y"] * esc_y)
             st.rerun()
     elif clique:
         est["ultimo"] = (clique.get("unix_time"), clique["x"], clique["y"])
@@ -216,7 +285,8 @@ with col_img:
 st.divider()
 st.subheader("4. Resultado")
 todas = [medidas_da_foto(f) for f in ficheiros]
-comb = med.combinar([m for m in todas if m])
+comb_todas = med.combinar([m for m in todas if m])
+comb = {k: v for k, v in comb_todas.items() if k in med.NOMES_MEDIDAS}   # só para mostrar
 if not comb:
     st.info("Marca os pontos em pelo menos uma foto para ver as medidas.")
     st.stop()
@@ -237,11 +307,12 @@ faltam = [med.NOMES_MEDIDAS[k] for k in med.NOMES_MEDIDAS if k not in comb]
 if faltam:
     st.caption("Ainda sem medida (fica o valor do preset Standard): " + ", ".join(faltam))
 
-P, notas = med.medidas_para_parametros({k: v[0] for k, v in comb.items()})
+P, notas = med.medidas_para_parametros({k: v[0] for k, v in comb_todas.items()})
 std = geo.PRESETS["Standard"]
 NOMES_P = {"comprimento": "Comprimento", "profundidade": "Profundidade",
            "altura_cabeca": "Altura da cavidade da cabeça", "altura_cervical": "Altura do rolo cervical",
            "altura_aba": "Altura da aba", "largura_cabeca": "Largura do apoio da cabeça",
+           "largura_pescoco": "Largura do canal do pescoço",
            "onda_nuca": "Ombro da nuca"}
 col_almofada.markdown("**Almofada sugerida**")
 col_almofada.dataframe({

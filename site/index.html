@@ -290,7 +290,7 @@
   <section id="foto" data-stage="foto">
     <div class="wrap"><div class="col">
       <h2 class="reveal">Sem fita métrica: mede com duas <em>fotografias</em>.</h2>
-      <p class="lead reveal" style="--d:50ms">Tiras uma foto de frente e outra de perfil com uma folha impressa ao lado, que serve de escala. Marcas alguns pontos e a app sugere as medidas da tua almofada.</p>
+      <p class="lead reveal" style="--d:50ms">Tiras uma foto de frente e outra de perfil com uma folha impressa ao lado, que serve de escala. A app encontra sozinha a cabeça, a nuca e os ombros e sugere as medidas da tua almofada.</p>
       <figure class="photo reveal" style="--d:90ms" aria-label="Ilustração: perfil de uma cabeça com os pontos de medida marcados e a folha com o marcador de escala">
         <span class="soon">Já disponível</span>
         <svg viewBox="0 0 400 260" role="img" aria-hidden="true">
@@ -311,11 +311,11 @@
       </figure>
       <ol class="flow reveal" style="--d:130ms">
         <li><b>Fotografas</b><span>de frente e de perfil, com o marcador impresso em A4 ao lado</span></li>
-        <li><b>Marcas</b><span>cabeça, nuca e ombros, com um clique em cada ponto</span></li>
+        <li><b>Confirmas</b><span>a IA marca cabeça, nuca e ombros; corriges com um clique se algum ficar fora</span></li>
         <li><b>Ajustas</b><span>as medidas sugeridas chegam ao configurador já preenchidas</span></li>
       </ol>
       <div class="ctas reveal" style="--d:160ms;margin-top:22px"><a class="btn accent" href="http://localhost:8501/Medir_por_fotos" target="_blank" rel="noopener">Medir por fotos</a><a class="btn ghost" href="#medida">Prefiro medir à mão</a></div>
-      <p class="note reveal" style="--d:190ms">Em breve os pontos passam a ser detetados automaticamente: só vais precisar de tirar as fotos.</p>
+      <p class="note reveal" style="--d:190ms">Os pontos são detetados automaticamente com IA (MediaPipe): só precisas de tirar as fotos.</p>
     </div></div>
   </section>
 
@@ -344,15 +344,15 @@ import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
    ===================================================================== */
 const DEFAULTS = {
   comprimento: 600, profundidade: 360, altura_cabeca: 60,
-  altura_cervical: 90, altura_aba: 115, largura_cabeca: 180,
-  onda_nuca: 15, raio_filete: 15, espessura_tecido: 2, celula: 30, raio_barra: 1.6,
-  flare_lateral: 70, raio_nariz: 50, ombro_recuo: 65, raio_fundo: 50,
+  altura_cervical: 90, altura_aba: 115, largura_cabeca: 180, largura_pescoco: 140,
+  onda_nuca: 10, raio_filete: 15, espessura_tecido: 2, celula: 30, raio_barra: 1.6,
+  flare_lateral: 120, raio_nariz: 50, ombro_recuo: 65, raio_fundo: 50,
   abaulado_fundo: 30, n_seccoes: 41,
 };
 const PRESETS = {
-  'Standard':      { comprimento: 600, profundidade: 360, altura_cabeca: 60, altura_cervical: 90,  altura_aba: 115, largura_cabeca: 180 },
-  'Pescoço curto': { comprimento: 580, profundidade: 340, altura_cabeca: 55, altura_cervical: 75,  altura_aba: 105, largura_cabeca: 170 },
-  'Pescoço longo': { comprimento: 620, profundidade: 380, altura_cabeca: 65, altura_cervical: 110, altura_aba: 130, largura_cabeca: 190 },
+  'Standard':      { comprimento: 600, profundidade: 360, altura_cabeca: 60, altura_cervical: 90,  altura_aba: 115, largura_cabeca: 180, largura_pescoco: 140 },
+  'Pescoço curto': { comprimento: 580, profundidade: 340, altura_cabeca: 55, altura_cervical: 75,  altura_aba: 105, largura_cabeca: 170, largura_pescoco: 130 },
+  'Pescoço longo': { comprimento: 620, profundidade: 380, altura_cabeca: 65, altura_cervical: 110, altura_aba: 130, largura_cabeca: 190, largura_pescoco: 150 },
 };
 
 const S = t => { t = Math.min(1, Math.max(0, t)); return t * t * (3 - 2 * t); };
@@ -372,7 +372,12 @@ function secao(z, P) {
   const fx = x => Math.min(1, Math.max(0, x / D));
   const pisoY = x => centro(fx(x), P);
   const topoY = x => { const f = fx(x); return Math.max(asa(f, P), centro(f, P)); };
-  const wz = S((Math.abs(z) - half) / fl);
+  const FUNIL = [0.10, 0.55];   // canal do pescoço -> cavidade da cabeça (= geometria.py)
+  const hp = Math.min(half, (P.largura_pescoco || P.largura_cabeca) / 2);
+  const flp = hp < half ? Math.min(fl, 120) : fl;   // FLARE_PESCOCO
+  const wzEm = x => { const t = S((fx(x) - FUNIL[0]) / (FUNIL[1] - FUNIL[0]));
+    return S((Math.abs(z) - (hp + (half - hp) * t)) / (flp + (fl - flp) * t)); };
+  const wz = wzEm(0);
   const Y = pisoY(0), yp = pisoY(24);
   const C = [[80,0],[60,0.2],[45,0.4],[30,1.5],[18,3.3],[8,6.5],[3,Y*0.32],[1,Y*0.62],[3.5,Y*0.80],[8,Y*0.95],[24,yp]];
   const yt = topoY(rn), r = Math.min(rn, 0.38 * yt);
@@ -388,7 +393,7 @@ function secao(z, P) {
   const frente = C.map((c, i) => [(1 - wz) * c[0] + wz * Wn[i][0], (1 - wz) * c[1] + wz * Wn[i][1]]);
   const [xs] = frente[frente.length - 1];
   const De = fundoX(z, P);
-  const yTopo = x => pisoY(x) + (topoY(x) - pisoY(x)) * wz;
+  const yTopo = x => pisoY(x) + (topoY(x) - pisoY(x)) * wzEm(x);
   const rh = Math.max(0, P.raio_fundo), x0 = rh >= 2 ? De - rh : De, M = 26;
   const topo = [];
   for (let k = 1; k <= M; k++) { const x = xs + (x0 - xs) * k / M; topo.push([x, yTopo(x)]); }
@@ -406,6 +411,7 @@ function validar(P) {
   if (P.altura_cervical < P.altura_cabeca + 25) erros.push('O rolo cervical deve ser pelo menos 25 mm mais alto que o fundo do buraco.');
   if (P.altura_aba < P.altura_cervical + 10) erros.push('A aba lateral deve ser mais alta que o rolo cervical.');
   if ((P.comprimento - P.largura_cabeca) / 2 < 90) erros.push('Buraco demasiado largo: ficam menos de 90 mm de parede de cada lado.');
+  if (P.largura_pescoco > P.largura_cabeca) erros.push('O canal do pescoço não pode ser mais largo que a cavidade da cabeça.');
   if (P.onda_nuca > P.altura_cervical - P.altura_cabeca - 5) erros.push('O ombro da nuca é demasiado alto para a diferença cabeça–rolo.');
   return { erros };
 }
@@ -418,6 +424,7 @@ const FIELDS = [   // [chave, rótulo, mín, máx, passo] = geometria.LIMITES
   ['altura_cervical', 'Rolo cervical',      60, 160, 1],
   ['altura_aba',      'Aba lateral',        50, 140, 1],
   ['largura_cabeca',  'Largura do apoio',  120, 260, 5],
+  ['largura_pescoco', 'Canal do pescoço',   80, 260, 5],
   ['comprimento',     'Comprimento',       400, 700, 5],
   ['profundidade',    'Profundidade',      220, 400, 5],
 ];

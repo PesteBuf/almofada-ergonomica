@@ -14,9 +14,10 @@ import math
 DEFAULTS = {
     "comprimento": 600, "profundidade": 360, "altura_cabeca": 60,
     "altura_cervical": 90, "altura_aba": 115, "largura_cabeca": 180,
-    "onda_nuca": 15,        # quanto sobe o apoio da nuca depois da depressão (mm)
+    "largura_pescoco": 140, # largura do canal do pescoço, por cima do rolo; alarga até largura_cabeca (mm)
+    "onda_nuca": 10,        # quanto sobe o apoio da nuca depois da depressão (mm): fecha a cavidade atrás
     "raio_filete": 15, "espessura_tecido": 2, "celula": 30, "raio_barra": 1.6,
-    "flare_lateral": 70,    # largura da transição meio -> extensão side sleep (mm)
+    "flare_lateral": 120,   # largura da transição meio -> extensão side sleep (mm); larga = curvas em S suaves
     "raio_nariz": 50,       # arredondamento da frente/topo das extensões (mm)
     "ombro_recuo": 65,      # quanto a base recua em relação ao topo para o ombro (mm)
     "raio_fundo": 50,       # raio vertical do arredondado do fim (mm)
@@ -25,9 +26,9 @@ DEFAULTS = {
 }
 
 PRESETS = {
-    "Standard":      dict(comprimento=600, profundidade=360, altura_cabeca=60, altura_cervical=90,  altura_aba=115, largura_cabeca=180),
-    "Pescoço curto": dict(comprimento=580, profundidade=340, altura_cabeca=55, altura_cervical=75,  altura_aba=105, largura_cabeca=170),
-    "Pescoço longo": dict(comprimento=620, profundidade=380, altura_cabeca=65, altura_cervical=110, altura_aba=130, largura_cabeca=190),
+    "Standard":      dict(comprimento=600, profundidade=360, altura_cabeca=60, altura_cervical=90,  altura_aba=115, largura_cabeca=180, largura_pescoco=140),
+    "Pescoço curto": dict(comprimento=580, profundidade=340, altura_cabeca=55, altura_cervical=75,  altura_aba=105, largura_cabeca=170, largura_pescoco=130),
+    "Pescoço longo": dict(comprimento=620, profundidade=380, altura_cabeca=65, altura_cervical=110, altura_aba=130, largura_cabeca=190, largura_pescoco=150),
 }
 
 # Limites (mín, máx, passo) das medidas principais: usados pelos sliders
@@ -39,6 +40,7 @@ LIMITES = {
     "altura_cervical": (60, 160, 1),
     "altura_aba":      (50, 140, 1),
     "largura_cabeca":  (120, 260, 5),
+    "largura_pescoco": (80, 260, 5),
     "onda_nuca":       (0, 30, 1),
 }
 
@@ -69,6 +71,22 @@ def _centro(f, P):
     return (h_final * 0.55 + (hr - h_final * 0.55) * sub
             - (hr - hc) * _S((f - 0.27) / 0.20)
             + nuca * _S((f - 0.49) / 0.16))
+
+
+# Canal do pescoço (funil): à frente, por cima do rolo, o meio tem a largura do
+# pescoço; entre estas frações da profundidade alarga até à largura da cabeça.
+FUNIL = (0.10, 0.55)
+FLARE_PESCOCO = 120.0  # mm: rampa canal -> aba junto ao pescoço (na cabeça é flare_lateral)
+
+
+def _funil(f, P):
+    """(meia largura do meio, largura da rampa para a aba) à fração f da profundidade."""
+    hh = P["largura_cabeca"] / 2.0
+    hp = min(hh, P.get("largura_pescoco", P["largura_cabeca"]) / 2.0)
+    fl = max(1.0, P["flare_lateral"])
+    flp = min(fl, FLARE_PESCOCO) if hp < hh else fl
+    t = _S((f - FUNIL[0]) / (FUNIL[1] - FUNIL[0]))
+    return hp + (hh - hp) * t, flp + (fl - flp) * t
 
 
 def _asa(f, P):
@@ -114,7 +132,12 @@ def secao(z, P):
         return max(_asa(f, P), _centro(f, P))
 
     az = abs(z)
-    wz = _S((az - half) / fl)                       # 0 no meio, 1 na extensão
+
+    def wz_em(x):                                   # 0 no meio, 1 na extensão
+        meia, rampa = _funil(fx(x), P)
+        return _S((az - meia) / rampa)
+
+    wz = wz_em(0.0)                                 # frente: largura do pescoço
     Y = piso_y(0.0)
     yp = piso_y(24.0)
     # frente no meio: curva "C" suave até ao chão
@@ -144,7 +167,7 @@ def secao(z, P):
     De = fundo_x(z, P)
 
     def y_topo(x):
-        return piso_y(x) + (topo_y(x) - piso_y(x)) * wz
+        return piso_y(x) + (topo_y(x) - piso_y(x)) * wz_em(x)
 
     rh = max(0.0, P["raio_fundo"])      # profundidade da curva do fim (mm)
     x0 = De - rh if rh >= 2 else De
@@ -212,6 +235,8 @@ def validar(P):
         erros.append("A parte mais alta (aba) deve ser mais alta que o rolo cervical.")
     if (P["comprimento"] - P["largura_cabeca"]) / 2 < 90:
         erros.append("Buraco demasiado largo: ficam menos de 90 mm de parede de cada lado.")
+    if P["largura_pescoco"] > P["largura_cabeca"]:
+        erros.append("O canal do pescoço não pode ser mais largo que a cavidade da cabeça.")
     if P["onda_nuca"] > P["altura_cervical"] - P["altura_cabeca"] - 5:
         erros.append("O ombro da nuca é demasiado alto para a diferença cabeça–rolo.")
     # (o limite de barras deixou de existir: o núcleo agora é um gyroid,

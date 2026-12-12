@@ -7,4 +7,5 @@ streamlit-image-coordinates
 Pillow
 scipy
 scikit-image
+mediapipe>=0.10.30
 fast-simplification

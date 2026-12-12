@@ -1,4 +1,4 @@
-"""Medição do corpo a partir de fotos (Fase 1: pontos marcados à mão).
+"""Medição do corpo a partir de fotos (pontos detetados por deteccao.py ou marcados à mão).
 
 Fluxo:  foto -> escala (mm/pixel) -> pontos do corpo -> medidas do corpo
         -> parâmetros da almofada (sugestão, que o utilizador ainda ajusta).
@@ -29,6 +29,8 @@ VISTAS = {
             ("ombro_dir", "Ombro direito: o ponto mais largo do contorno do ombro (não o topo do ombro)"),
             ("cabeca_esq", "Cabeça, lado esquerdo: ponto mais largo, acima da orelha"),
             ("cabeca_dir", "Cabeça, lado direito: ponto mais largo, acima da orelha"),
+            ("pescoco_esq", "Pescoço, lado esquerdo: ponto mais estreito, abaixo do queixo"),
+            ("pescoco_dir", "Pescoço, lado direito: ponto mais estreito, abaixo do queixo"),
         ],
     },
     "perfil": {
@@ -38,6 +40,7 @@ VISTAS = {
             ("nuca", "Pescoço: ponto mais fundo da curva (atrás)"),
             ("c7", "Base do pescoço: vértebra saliente (C7)"),
             ("costas", "Costas: ponto mais saliente entre as omoplatas"),
+            ("testa", "Testa: ponto mais saliente da frente da cabeça, acima dos olhos"),
         ],
     },
 }
@@ -53,11 +56,16 @@ PONTOS_REFERENCIA = [
 # ------------------------------------------------------------------
 AFUNDAMENTO_LADO = 30      # mm: ombro + colchão + espuma comprimem a dormir de lado
 FOLGA_CABECA = 25          # mm: folga da cavidade em relação à largura da cabeça
+FOLGA_PESCOCO = 0          # mm: folga do canal do pescoço (0: a rampa em S já dá a folga e acompanha o pescoço)
 MARGEM_COMPRIMENTO = 150   # mm: almofada mais comprida que os ombros
+FATOR_ABA = 0.85           # parte plana de cada aba = esta fração da profundidade da cabeça (nuca -> testa);
+                           # o resto da cabeça apoia na rampa para a cavidade
+ABA_PLANA_PADRAO = 160     # mm: parte plana de cada aba quando não há foto de perfil com a testa
 BASE_CABECA = 50           # mm: altura mínima da cavidade da cabeça
 FATOR_AVANCO = 0.5         # fração do avanço da cabeça (em relação às costas) compensada
 BASE_PROFUNDIDADE = 240    # mm: profundidade base + comprimento do pescoço
-FATOR_LORDOSE = 1.0        # fração da curva do pescoço preenchida pelo rolo cervical
+FATOR_LORDOSE = 0.7        # fração da curva do pescoço preenchida pelo rolo (os tecidos comprimem deitado)
+FRACAO_NUCA_PADRAO = 0.6   # posição da nuca entre costas (0) e cabeça (1), se não vier da foto
 
 ARUCO_DICT = "DICT_4X4_50"
 ARUCO_ID = 0
@@ -162,9 +170,14 @@ def medir_foto(vista, pontos, mm_px):
             m["largura_ombros"] = _dist(p["ombro_esq"], p["ombro_dir"]) * mm_px
         if "cabeca_esq" in p and "cabeca_dir" in p:
             m["largura_cabeca"] = _dist(p["cabeca_esq"], p["cabeca_dir"]) * mm_px
+        if "pescoco_esq" in p and "pescoco_dir" in p:
+            m["largura_pescoco"] = _dist(p["pescoco_esq"], p["pescoco_dir"]) * mm_px
     elif vista == "perfil":
         if "occipital" in p and "c7" in p:
             m["comprimento_pescoco"] = _dist(p["occipital"], p["c7"]) * mm_px
+        if "occipital" in p and "testa" in p:
+            # na horizontal: é a medida que fica ao longo da aba quando se dorme de lado
+            m["profundidade_cabeca"] = abs(p["testa"][0] - p["occipital"][0]) * mm_px
         if all(k in p for k in ("occipital", "nuca", "costas")):
             a, n, b = p["occipital"], p["nuca"], p["costas"]
             base = _dist(a, b)
@@ -172,6 +185,9 @@ def medir_foto(vista, pontos, mm_px):
                 # distância do ponto mais fundo do pescoço à linha cabeça-costas
                 cruz = abs((b[0] - a[0]) * (a[1] - n[1]) - (a[0] - n[0]) * (b[1] - a[1]))
                 m["lordose_cervical"] = cruz / base * mm_px
+                # posição da nuca ao longo da reta costas -> occipital (0 = costas, 1 = cabeça)
+                t = ((n[0] - b[0]) * (a[0] - b[0]) + (n[1] - b[1]) * (a[1] - b[1])) / base ** 2
+                m["_fracao_nuca"] = min(1.0, max(0.0, t))
                 # quanto a cabeça está à frente das costas (lado da cara = lado da nuca)
                 frente = 1.0 if n[0] >= b[0] else -1.0
                 m["avanco_cabeca"] = max(0.0, (a[0] - b[0]) * frente * mm_px)
@@ -181,9 +197,11 @@ def medir_foto(vista, pontos, mm_px):
 NOMES_MEDIDAS = {
     "largura_ombros": "Largura dos ombros",
     "largura_cabeca": "Largura da cabeça",
+    "largura_pescoco": "Largura do pescoço",
     "comprimento_pescoco": "Comprimento do pescoço (nuca → C7)",
     "lordose_cervical": "Profundidade da curva do pescoço",
     "avanco_cabeca": "Avanço da cabeça em relação às costas",
+    "profundidade_cabeca": "Profundidade da cabeça (nuca → testa)",
 }
 
 
@@ -220,25 +238,56 @@ def medidas_para_parametros(medidas):
 
     if "largura_cabeca" in m:
         P["largura_cabeca"] = m["largura_cabeca"] + FOLGA_CABECA
+    if "largura_pescoco" in m:
+        P["largura_pescoco"] = m["largura_pescoco"] + FOLGA_PESCOCO
     if "largura_ombros" in m:
         P["comprimento"] = m["largura_ombros"] + MARGEM_COMPRIMENTO
         cab = m.get("largura_cabeca", P["largura_cabeca"] - FOLGA_CABECA)
         P["altura_aba"] = (m["largura_ombros"] - cab) / 2.0 - AFUNDAMENTO_LADO
+    # Abas para dormir de lado: deitado de lado, a cabeça fica com a medida
+    # nuca -> testa ao longo do comprimento da almofada.
+    prof = m.get("profundidade_cabeca")
+    aba_plana = FATOR_ABA * prof if prof else ABA_PLANA_PADRAO
+    # metade de cima da rampa em S já está quase à altura da aba: conta só metade
+    rampa = geo.DEFAULTS["flare_lateral"] / 2 + geo.DEFAULTS["raio_filete"]   # + arredondamento da ponta
+    comp_abas = P["largura_cabeca"] + 2 * (rampa + aba_plana)
+    if comp_abas > P["comprimento"]:
+        P["comprimento"] = comp_abas
+        notas.append(f"Comprimento aumentado para cada aba ter ~{aba_plana:.0f} mm planos para dormir de lado.")
     if "avanco_cabeca" in m:
         P["altura_cabeca"] = BASE_CABECA + FATOR_AVANCO * m["avanco_cabeca"]
     if "lordose_cervical" in m:
-        P["altura_cervical"] = P["altura_cabeca"] + FATOR_LORDOSE * m["lordose_cervical"]
+        # Deitado de costas: as costas assentam no colchão (altura 0) e a nuca na
+        # cavidade (altura_cabeca). À altura do pescoço, a reta costas->nuca está a
+        # t * altura_cabeca; o rolo enche, por cima disso, a curva do pescoço.
+        t = m.get("_fracao_nuca", FRACAO_NUCA_PADRAO)
+        P["altura_cervical"] = t * P["altura_cabeca"] + FATOR_LORDOSE * m["lordose_cervical"]
     if "comprimento_pescoco" in m:
         P["profundidade"] = BASE_PROFUNDIDADE + m["comprimento_pescoco"]
 
     P = {k: _ajustar(k, v) for k, v in P.items()}
+    if P["largura_pescoco"] > P["largura_cabeca"]:
+        P["largura_pescoco"] = P["largura_cabeca"]
+        notas.append("Canal do pescoço igualado à largura da cavidade da cabeça (não pode ser mais largo).")
+    plana = (P["comprimento"] - P["largura_cabeca"]) / 2 - rampa
+    if plana < aba_plana - 5:
+        notas.append(f"Comprimento no máximo da app: cada aba fica só com ~{plana:.0f} mm planos "
+                     f"(o ideal seriam {aba_plana:.0f} mm).")
 
     # garantir as regras do geometria.validar (com nota quando corrigimos)
+    aba_max = geo.LIMITES["altura_aba"][1]
+    teto = aba_max - 10            # a aba tem de ficar 10 mm acima do rolo
+    if P["altura_cervical"] > teto:
+        P["altura_cervical"] = _ajustar("altura_cervical", teto)
+        notas.append(f"Rolo cervical limitado a {teto} mm: a aba (máx. {aba_max} mm) tem de ficar 10 mm acima dele.")
     if P["altura_cervical"] < P["altura_cabeca"] + 25:
-        P["altura_cervical"] = _ajustar("altura_cervical", P["altura_cabeca"] + 25)
-        notas.append("Rolo cervical subido para ficar 25 mm acima da cavidade da cabeça (mínimo da app).")
-    if P["altura_cervical"] < P["altura_cabeca"] + 25:     # bateu no máximo do slider
+        novo = _ajustar("altura_cervical", min(teto, P["altura_cabeca"] + 25))
+        if novo > P["altura_cervical"]:
+            P["altura_cervical"] = novo
+            notas.append("Rolo cervical subido para ficar 25 mm acima da cavidade da cabeça (mínimo da app).")
+    if P["altura_cervical"] < P["altura_cabeca"] + 25:     # bateu no teto
         P["altura_cabeca"] = _ajustar("altura_cabeca", P["altura_cervical"] - 25)
+        notas.append("Cavidade da cabeça baixada para ficar 25 mm abaixo do rolo cervical.")
     if P["altura_aba"] < P["altura_cervical"] + 10:
         P["altura_aba"] = _ajustar("altura_aba", P["altura_cervical"] + 10)
         notas.append("Aba subida para ficar 10 mm acima do rolo cervical.")
